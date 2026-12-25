@@ -1,0 +1,15 @@
+FROM node:24-alpine AS build
+WORKDIR /app
+RUN corepack enable
+COPY package.json pnpm-workspace.yaml ./
+COPY apps/web/package.json ./apps/web/package.json
+COPY packages/shared-types/package.json ./packages/shared-types/package.json
+COPY packages/design-tokens/package.json ./packages/design-tokens/package.json
+COPY packages/video-contracts/package.json ./packages/video-contracts/package.json
+COPY packages ./packages
+COPY apps/web ./apps/web
+RUN corepack pnpm install --no-frozen-lockfile && corepack pnpm --filter @mother-baby/web build
+
+FROM nginx:1.27-alpine
+COPY infrastructure/docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/apps/web/dist /usr/share/nginx/html

@@ -1,0 +1,13 @@
+{
+  "name": "mother-baby-video-studio",
+  "private": true,
+  "packageManager": "pnpm@12.30.1",
+  "scripts": {
+    "dev": "corepack pnpm --filter @mother-baby/web dev",
+    "build": "corepack pnpm --recursive --if-present build",
+    "lint": "corepack pnpm --recursive --if-present lint",
+    "typecheck": "corepack pnpm --recursive --if-present typecheck",
+    "test": "corepack pnpm --recursive --if-present test",
+    "render:demo": "corepack pnpm --dir apps/video-engine render:demo"
+  }
+}
