@@ -5,6 +5,8 @@ import ChannelDashboard from './views/ChannelDashboard.vue'
 import BrandSettings from './views/BrandSettings.vue'
 import ContentSettings from './views/ContentSettings.vue'
 import ResourceSettings from './views/ResourceSettings.vue'
+import ContentStudio from './views/ContentStudio.vue'
+import AssetStudio from './views/AssetStudio.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -13,6 +15,8 @@ export const router = createRouter({
     { path: '/channels', component: ChannelList },
     { path: '/channels/new', component: ChannelForm },
     { path: '/c/:channelId', component: ChannelDashboard },
+    { path: '/c/:channelId/content-studio', component: ContentStudio },
+    { path: '/c/:channelId/assets', component: AssetStudio },
     { path: '/c/:channelId/edit', component: ChannelForm },
     { path: '/c/:channelId/brand', component: BrandSettings },
     { path: '/c/:channelId/content', component: ContentSettings },

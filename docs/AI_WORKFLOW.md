@@ -25,6 +25,18 @@ Mỗi agent là **service độc lập** (`app/modules/<x>/agents`), chạy qua 
 | Subtitle Timing | audio + text | `subtitle_tracks` cues (ms) | alignment từ TTS hoặc forced alignment |
 | Quality Control | script/asset/spec | báo cáo QC (pass/warn/fail) | rule-based + TextProvider |
 
+### Content Studio MVP
+- `ResearchProvider` là interface; adapter hiện tại crawl URL người dùng cung cấp thuộc
+  allowlist WHO/UNICEF/Bộ Y tế, không theo redirect. Candidate claims được trích nguyên văn
+  từ câu trên trang đã fetch và luôn ở trạng thái `needs_review`.
+- Reviewer chỉ có thể xác nhận claim khi quote khớp nguyên văn excerpt của nguồn trusted.
+- `ScriptProvider` là interface; MVP dùng `GroundedScriptProvider`, không gọi LLM bên ngoài.
+  Provider cần 6–10 claims đã xác nhận, chỉ đưa nguyên văn claim vào narration, và từ chối nếu
+  thời lượng ước tính không đạt 60–90 giây. Adapter LLM tương lai phải giữ các cổng grounding
+  và review hiện có.
+- Mỗi lần lưu/chỉnh sửa script tạo `script_version` mới; version cũ không được update. Duyệt
+  chỉ áp dụng version hiện tại và kiểm tra evidence trước khi chuyển sang assets.
+
 ## 3. Guardrails nội dung sức khỏe (bắt buộc)
 1. **Nguồn ưu tiên**: WHO, UNICEF, Bộ Y tế VN, bệnh viện uy tín, hiệp hội chuyên ngành, nghiên cứu khoa học. Cấu hình allowlist/độ tin cậy theo domain (`source_type`, `credibility`); nguồn ngoài allowlist → `review`, không tự dùng.
 2. **Truy xuất**: mỗi claim y tế có ≥1 `claim_sources`; claim không có nguồn → `unsupported`, chặn duyệt script.
@@ -46,8 +58,12 @@ Mỗi agent là **service độc lập** (`app/modules/<x>/agents`), chạy qua 
 - Không đưa dữ liệu nhạy cảm/PII vào prompt.
 
 ## 6. Provider, chi phí, lỗi
-- Chọn provider/model từ `channel_settings.ai`; fallback cấu hình được.
-- Timeout, retry (429/5xx) với backoff; giới hạn đồng thời theo provider (rate limit semaphore/Redis).
+- P4 hiện chọn OpenAI Images và ElevenLabs từ cấu hình môi trường; voice profile chọn voice ID,
+  gender/accent, ngôn ngữ và voice settings riêng theo channel.
+- Giá đơn vị phải được cấu hình rõ trước khi enqueue job. Ghi usage `started` trước network call;
+  kết quả thành công ghi pricing snapshot, provider usage và `production_costs`. Lỗi không rõ
+  request đã được tính phí hay chưa ghi `unknown`, không tự retry mù.
+- Retry P4 do người dùng kích hoạt, có giới hạn số lần; mỗi provider call tạo usage record riêng.
 - **Ngân sách**: `channel_settings.ai.budget` (theo project/ngày); vượt → job `failed` code `BUDGET_EXCEEDED`.
 - Cache: kết quả fetch nguồn theo `content_hash`; ảnh/giọng tái sử dụng qua `assets.reusable` + tags để giảm chi phí.
 
@@ -57,9 +73,12 @@ Mỗi agent là **service độc lập** (`app/modules/<x>/agents`), chạy qua 
 - Kiểm tra: kích thước, tỷ lệ, an toàn nội dung; người duyệt ở Asset gate.
 
 ## 8. Giọng đọc & phụ đề
-- `voice_profiles` (giọng nữ miền Bắc): bắt buộc kiểm thử mẫu và người duyệt chọn trước khi dùng; lưu `provider_voice_id`, tốc độ, stability.
+- `voice_profiles` khai báo rõ gender/accent; backend chỉ tạo TTS với profile `female`, `northern`,
+  `vi`/`vi-VN`, provider ElevenLabs. Đây là metadata do người vận hành cấu hình, không phải xác minh
+  giọng tự động; bắt buộc nghe mẫu và reviewer duyệt asset audio trước khi xuất bản.
 - TTS theo **scene** (để đồng bộ và retry từng phần); ghép/đo `durationMs` thực tế → quyết định `durationMs` scene trong VideoSpec.
-- Phụ đề: ưu tiên alignment trả về từ provider; nếu không có dùng forced alignment (vd. whisper-based) hoặc ước lượng theo âm tiết, cho phép chỉnh tay.
+- Phụ đề dùng character alignment từ ElevenLabs, được chia ở ranh giới từ và lưu theo audio asset;
+  cho phép reviewer/editor sửa cue thủ công. Chưa dùng forced alignment fallback.
 
 ## 9. Test AI
 - Provider có `FakeProvider` deterministic để test pipeline không tốn chi phí.

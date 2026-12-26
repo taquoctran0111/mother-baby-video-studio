@@ -11,10 +11,12 @@ from sqlalchemy.exc import IntegrityError
 from app.core.config import settings
 from app.core.database import engine
 from app.core.health import get_database_status, get_redis_status
+from app.modules.asset_api import router as asset_router
 from app.modules.auth import router as auth_router
 from app.modules.channel_api import router as channel_router
 from app.modules.channel_service import Conflict, InvalidInput
 from app.modules.channels import ChannelForbidden, ChannelNotFound
+from app.modules.content_api import router as content_router
 
 
 @asynccontextmanager
@@ -38,6 +40,8 @@ app.add_middleware(
 )
 app.include_router(auth_router)
 app.include_router(channel_router)
+app.include_router(content_router)
+app.include_router(asset_router)
 
 
 @app.exception_handler(ChannelNotFound)

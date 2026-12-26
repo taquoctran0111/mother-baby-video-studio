@@ -3,7 +3,8 @@
 > Đọc file này ĐẦU TIÊN mỗi task. Cập nhật sau mỗi task/giai đoạn.
 
 ## Giai đoạn hiện tại
-**P1 — Core & Multi-channel** (đang triển khai, chưa hoàn thành).
+**P3–P4 — Content/Research và Asset/Voice Studio** (MVP đã triển khai; cần nghiệm thu
+database tích hợp và provider live theo [test plan P3/P4](TEST_CASES_P3_P4.md)).
 
 ## Module đã hoàn thành
 | Hạng mục | Trạng thái |
@@ -13,8 +14,12 @@
 | Docker Compose: PostgreSQL, Redis, API, Web, Celery, Beat | Hoàn thành |
 | FastAPI health check và test mẫu | Hoàn thành |
 | Remotion video demo | Hoàn thành |
+| Content Studio: projects/ideas, research sources, claims, immutable scripts/scenes, review gate | MVP |
+| AI jobs qua Celery và provider contracts | MVP |
+| Asset/Voice Studio: scene assets, audio, subtitles, usage/cost, review | MVP |
 
-Chưa hoàn thành P1 trở đi.
+P1 còn các hạng mục audit/contract được ghi bên dưới; P2 project/idea và P3 content workflow
+đã có phần triển khai nền tảng để mở Content Studio.
 
 ## Tiến độ multi-channel
 - Có migrations, models, CRUD API, validate Pydantic, kiểm tra membership/role và audit
@@ -32,11 +37,14 @@ Chưa hoàn thành P1 trở đi.
   OpenAPI/shared types tự động theo thiết kế trước khi coi giai đoạn hoàn tất.
 
 ## Module chưa làm
-Core/Channels (P1) chưa hoàn thành; các giai đoạn P2–P10 chưa triển khai.
+- P1: audit đăng nhập/thất bại và sinh contract OpenAPI/shared-types chưa hoàn tất.
+- P3: chưa cấu hình LLM provider ngoài; script provider mặc định chỉ lắp ghép claims đã duyệt.
+- P4: code path và test mock đã triển khai; live provider/DB acceptance còn chờ.
+- P5–P10: chưa triển khai.
 
 ## Quyết định kiến trúc (chi tiết: ARCHITECTURE.md §3)
 - Monorepo: `apps/{web,api,video-engine}`, `packages/{shared-types,video-contracts,design-tokens}`; JS dùng pnpm workspaces, Python dùng uv.
-- Celery worker nằm trong `apps/api` (điều chỉnh so với đề xuất ban đầu; lý do: dùng chung model/service).
+- Celery worker nằm trong `apps/api`; content tasks dùng asyncio + AsyncSession để tái sử dụng service cùng API.
 - Channel là biên cô lập: `channel_id` bắt buộc + FK tổng hợp + `ChannelContext` + route `/channels/{channelId}/...`.
 - Contract: OpenAPI → `shared-types`; JSON Schema → `VideoSpec`.
 - Remotion chạy qua CLI subprocess từ render worker; engine không truy cập DB/mạng.
@@ -48,7 +56,7 @@ Core/Channels (P1) chưa hoàn thành; các giai đoạn P2–P10 chưa triển 
 ## Quyết định đã chốt (2026-12-25)
 | # | Vấn đề | Quyết định |
 |---|---|---|
-| 1 | SQLAlchemy | Async cho API; Celery dùng session sync riêng |
+| 1 | SQLAlchemy | API async; worker task đồng bộ gọi service qua `asyncio.run` và AsyncSession dùng chung |
 | 2 | Refresh token | Cookie HttpOnly + Secure + SameSite (cần xử lý CSRF) |
 | 3 | Giấy phép Remotion | Chủ dự án xác nhận không cần license thương mại với quy mô hiện tại; xem lại nếu quy mô/điều khoản thay đổi (R7) |
 | 4 | Voice miền Bắc | Thử nghiệm vài voice ElevenLabs ở P4 rồi chọn |
@@ -79,13 +87,46 @@ Không còn vấn đề chặn P0. Lưu ý theo dõi: chất lượng giọng mi
 ## Vấn đề đang tồn tại
 - Máy phát triển không có `ffprobe` trong `PATH`, nên chưa thể dùng lệnh ffprobe ngoài Docker để xác nhận codec/kích thước MP4. Remotion đã render MP4 thành công với composition cấu hình 1080×1920 @30fps.
 
+## Content Studio MVP — giới hạn hiện tại
+- Research crawl URL seed từ WHO/UNICEF/Bộ Y tế, kiểm tra HTTPS/allowlist/public DNS, chặn redirect,
+  chỉ nhận HTML và giới hạn 1 MB; candidate claim trích nguyên văn và luôn chờ review.
+- Script provider mặc định yêu cầu 6–10 claims đã xác nhận và nội dung đủ 60–90 giây; không gọi
+  LLM bên ngoài hay tự tạo medical claim. User chỉnh sửa scene tạo version mới.
+- Chỉ reviewer mới duyệt claim/script; assets chỉ nhận project đã approved.
+- Cần chạy migration trên PostgreSQL, kiểm thử tích hợp Celery/DB và thêm adapter LLM có cấu hình
+  trước khi đánh dấu toàn bộ P3 production-ready.
+
+## P4 — Asset & Voice Studio (MVP implementation)
+- Migration/model/API cho assets, channel voice profile (giới tính/vùng giọng), subtitle tracks,
+  provider usage và production costs; khóa ngoại tổng hợp giữ asset/audio/subtitle trong cùng
+  channel/project.
+- OpenAI Images tạo PNG 9:16 theo palette và visual brief; prompt cấm chữ/logo, tránh hướng dẫn
+  y khoa không có căn cứ; asset mới chờ reviewer. ElevenLabs TTS tạo WAV + character alignment
+  từng scene, chỉ dùng profile được khai báo nữ/miền Bắc/tiếng Việt.
+- Local storage hỗ trợ PNG/WAV có cấu trúc hợp lệ, giới hạn byte, checksum; upload yêu cầu ghi
+  license/ownership note. API hỗ trợ preview có xác thực, review asset, sửa cue thủ công, retry
+  tường minh và usage/cost snapshot cho từng lần gọi.
+- Web có Asset Library theo project, Image/Voice Generation Panel theo scene, audio preview,
+  subtitle editor, scene review và danh sách lỗi/chi phí. Tạo lại một scene không tạo lại video
+  hoặc các scene khác.
+- Provider thật **không được gọi** khi thiếu API key hoặc đơn giá cấu hình rõ ràng. Unit/mock
+  end-to-end và Alembic offline SQL đã kiểm tra; môi trường PostgreSQL local từ chối xác thực,
+  vì vậy migration chưa chạy trên DB thật. Chưa nghe/duyệt mẫu ElevenLabs thực tế để xác minh
+  chất giọng miền Bắc; metadata giới tính/vùng giọng hiện do operator khai báo.
+- P4 code path đã triển khai; nghiệm thu live còn cần cấp provider credentials/giá, chạy migration
+  trên DB của ứng dụng, tạo sample audio và reviewer xác nhận chất lượng/medical safety.
+
 ## Bước tiếp theo
-1. Review và hoàn thiện acceptance criteria còn thiếu của P1, gồm audit đăng nhập và contract.
-2. Sau khi duyệt P1, tiếp tục các module ở P2.
+1. Cấu hình API keys và đơn giá provider; chạy migration/integration tests trên PostgreSQL thật.
+2. Nghe sample ElevenLabs tiếng Việt miền Bắc và reviewer xác nhận trước khi dùng sản xuất.
+3. Hoàn thiện adapter LLM có schema validation; giữ nguyên cổng claim/source review.
+4. Đóng các acceptance criteria P1 còn thiếu.
 
 ## Nhật ký
 | Ngày | Thay đổi |
 |---|---|
 | 2026-12-25 | Tạo bộ tài liệu thiết kế ban đầu (chưa có code) |
 | 2026-12-26 | Bắt đầu multi-channel: schema, migration và kiểm thử cô lập ở tầng dữ liệu; chưa hoàn thành API/UI |
+| 2026-12-26 | Content Studio MVP: projects, research jobs, sources/claims, versioned scripts/scenes, medical review và Vue editor |
 | 2026-12-26 | Thêm auth, bootstrap, channel CRUD, phân quyền, sao chép cấu hình và giao diện multi-channel |
+| 2026-12-26 | P4 Asset & Voice Studio: provider contracts, per-scene jobs, local media storage, subtitle editor, review và cost ledger |

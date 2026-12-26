@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -9,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -180,6 +182,11 @@ class VoiceProfile(TimestampMixin, Base):
     __tablename__ = "voice_profiles"
     __table_args__ = (
         UniqueConstraint("channel_id", "id", name="uq_voices_channel_id_id"),
+        CheckConstraint("gender IN ('female', 'male', 'unspecified')", name="ck_voices_gender"),
+        CheckConstraint(
+            "accent IN ('northern', 'central', 'southern', 'unspecified')",
+            name="ck_voices_accent",
+        ),
         Index(
             "uq_voices_channel_default",
             "channel_id",
@@ -201,6 +208,8 @@ class VoiceProfile(TimestampMixin, Base):
     provider: Mapped[str] = mapped_column(String(100), nullable=False)
     provider_voice_id: Mapped[str] = mapped_column(String(200), nullable=False)
     language: Mapped[str] = mapped_column(String(20), nullable=False, server_default="vi")
+    gender: Mapped[str] = mapped_column(String(20), nullable=False, server_default="unspecified")
+    accent: Mapped[str] = mapped_column(String(30), nullable=False, server_default="unspecified")
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default="{}")
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
@@ -245,3 +254,469 @@ class SocialAccount(TimestampMixin, Base):
     handle: Mapped[str] = mapped_column(String(200), nullable=False)
     external_id: Mapped[str | None] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="manual")
+
+
+class Project(TimestampMixin, Base):
+    __tablename__ = "projects"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "id", name="uq_projects_channel_id_id"),
+        CheckConstraint(
+            "status IN ('idea', 'research', 'script_draft', 'in_review', 'approved', "
+            "'assets', 'archived')",
+            name="ck_projects_status",
+        ),
+        CheckConstraint("target_duration_sec BETWEEN 60 AND 90", name="ck_project_duration"),
+        ForeignKeyConstraint(
+            ["channel_id", "current_script_version_id"],
+            ["script_versions.channel_id", "script_versions.id"],
+            name="fk_projects_current_script_same_channel",
+            use_alter=True,
+        ),
+        Index("ix_projects_channel_status_created", "channel_id", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    topic: Mapped[str] = mapped_column(Text, nullable=False)
+    idea: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="idea")
+    target_duration_sec: Mapped[int] = mapped_column(nullable=False, server_default="60")
+    current_script_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class AiJob(Base):
+    __tablename__ = "ai_jobs"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "id", name="uq_ai_jobs_channel_id_id"),
+        UniqueConstraint("channel_id", "idempotency_key", name="uq_ai_jobs_idempotency"),
+        ForeignKeyConstraint(
+            ["channel_id", "project_id"],
+            ["projects.channel_id", "projects.id"],
+            ondelete="CASCADE",
+            name="fk_ai_jobs_project_same_channel",
+        ),
+        CheckConstraint(
+            "type IN ('research', 'script', 'image', 'tts', 'subtitle')", name="ck_ai_jobs_type"
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')",
+            name="ck_ai_jobs_status",
+        ),
+        CheckConstraint("attempt >= 0 AND max_attempts > 0", name="ck_ai_jobs_attempt"),
+        Index("ix_ai_jobs_channel_status_created", "channel_id", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    type: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="queued")
+    input: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    output: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    celery_task_id: Mapped[str | None] = mapped_column(String(200))
+    idempotency_key: Mapped[str | None] = mapped_column(String(200))
+    attempt: Mapped[int] = mapped_column(nullable=False, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(nullable=False, server_default="3")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class Asset(TimestampMixin, Base):
+    __tablename__ = "assets"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "id", name="uq_assets_channel_id_id"),
+        ForeignKeyConstraint(
+            ["channel_id", "project_id"],
+            ["projects.channel_id", "projects.id"],
+            ondelete="CASCADE",
+            name="fk_assets_project_same_channel",
+        ),
+        ForeignKeyConstraint(
+            ["channel_id", "scene_id"],
+            ["scenes.channel_id", "scenes.id"],
+            ondelete="CASCADE",
+            name="fk_assets_scene_same_channel",
+        ),
+        ForeignKeyConstraint(
+            ["channel_id", "generated_by_job_id"],
+            ["ai_jobs.channel_id", "ai_jobs.id"],
+            name="fk_assets_job_same_channel",
+        ),
+        CheckConstraint("type IN ('image', 'audio')", name="ck_assets_type"),
+        CheckConstraint("status IN ('generated', 'approved', 'rejected')", name="ck_assets_status"),
+        CheckConstraint("size_bytes > 0", name="ck_assets_size_positive"),
+        Index("ix_assets_channel_project_scene", "channel_id", "project_id", "scene_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    scene_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    generated_by_job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    type: Mapped[str] = mapped_column(String(20), nullable=False)
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    mime: Mapped[str] = mapped_column(String(100), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(nullable=False)
+    checksum_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    width: Mapped[int | None] = mapped_column()
+    height: Mapped[int | None] = mapped_column()
+    duration_ms: Mapped[int | None] = mapped_column()
+    origin: Mapped[str] = mapped_column(String(20), nullable=False, server_default="ai")
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="generated")
+    reusable: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    license_note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
+
+class SubtitleTrack(TimestampMixin, Base):
+    __tablename__ = "subtitle_tracks"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "id", name="uq_subtitle_tracks_channel_id_id"),
+        ForeignKeyConstraint(
+            ["channel_id", "project_id"],
+            ["projects.channel_id", "projects.id"],
+            ondelete="CASCADE",
+            name="fk_subtitle_tracks_project_same_channel",
+        ),
+        ForeignKeyConstraint(
+            ["channel_id", "audio_asset_id"],
+            ["assets.channel_id", "assets.id"],
+            ondelete="CASCADE",
+            name="fk_subtitle_tracks_audio_same_channel",
+        ),
+        UniqueConstraint("channel_id", "audio_asset_id", name="uq_subtitle_tracks_audio"),
+        CheckConstraint("language = 'vi'", name="ck_subtitle_tracks_language"),
+        CheckConstraint("source IN ('tts_alignment', 'manual')", name="ck_subtitle_tracks_source"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    audio_asset_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    language: Mapped[str] = mapped_column(String(10), nullable=False, server_default="vi")
+    cues: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    source: Mapped[str] = mapped_column(String(30), nullable=False)
+
+
+class ProviderUsageRecord(Base):
+    __tablename__ = "provider_usage_records"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "id", name="uq_provider_usage_channel_id_id"),
+        ForeignKeyConstraint(
+            ["channel_id", "project_id"],
+            ["projects.channel_id", "projects.id"],
+            ondelete="CASCADE",
+            name="fk_provider_usage_project_same_channel",
+        ),
+        ForeignKeyConstraint(
+            ["channel_id", "job_id"],
+            ["ai_jobs.channel_id", "ai_jobs.id"],
+            ondelete="CASCADE",
+            name="fk_provider_usage_job_same_channel",
+        ),
+        CheckConstraint("kind IN ('image', 'tts')", name="ck_provider_usage_kind"),
+        CheckConstraint(
+            "status IN ('started', 'completed', 'failed', 'unknown')",
+            name="ck_provider_usage_status",
+        ),
+        Index("ix_provider_usage_channel_project", "channel_id", "project_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="started")
+    units: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    cost_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="USD")
+    pricing_snapshot: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default="{}"
+    )
+    request_id: Mapped[str | None] = mapped_column(String(200))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProductionCost(Base):
+    __tablename__ = "production_costs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["channel_id", "project_id"],
+            ["projects.channel_id", "projects.id"],
+            ondelete="CASCADE",
+            name="fk_production_costs_project_same_channel",
+        ),
+        ForeignKeyConstraint(
+            ["channel_id", "usage_record_id"],
+            ["provider_usage_records.channel_id", "provider_usage_records.id"],
+            ondelete="CASCADE",
+            name="fk_production_costs_usage_same_channel",
+        ),
+        CheckConstraint("category IN ('ai_image', 'tts')", name="ck_production_costs_category"),
+        CheckConstraint("source = 'usage_record'", name="ck_production_costs_source"),
+        UniqueConstraint("usage_record_id", name="uq_production_costs_usage_record"),
+        Index("ix_production_costs_channel_project", "channel_id", "project_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    category: Mapped[str] = mapped_column(String(30), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="USD")
+    source: Mapped[str] = mapped_column(String(30), nullable=False, server_default="usage_record")
+    usage_record_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class ScriptVersion(Base):
+    __tablename__ = "script_versions"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "id", name="uq_script_versions_channel_id_id"),
+        UniqueConstraint("channel_id", "project_id", "version_no", name="uq_script_version_no"),
+        ForeignKeyConstraint(
+            ["channel_id", "project_id"],
+            ["projects.channel_id", "projects.id"],
+            ondelete="CASCADE",
+            name="fk_script_versions_project_same_channel",
+        ),
+        CheckConstraint(
+            "status IN ('draft', 'in_review', 'approved', 'rejected')",
+            name="ck_script_version_status",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    version_no: Mapped[int] = mapped_column(nullable=False)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    narration: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="draft")
+    origin: Mapped[str] = mapped_column(String(20), nullable=False, server_default="human")
+    notes: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class Scene(Base):
+    __tablename__ = "scenes"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "id", name="uq_scenes_channel_id_id"),
+        UniqueConstraint("channel_id", "script_version_id", "order_no", name="uq_scene_order"),
+        ForeignKeyConstraint(
+            ["channel_id", "script_version_id"],
+            ["script_versions.channel_id", "script_versions.id"],
+            ondelete="CASCADE",
+            name="fk_scenes_script_same_channel",
+        ),
+        CheckConstraint("order_no > 0", name="ck_scene_order_positive"),
+        CheckConstraint("est_duration_ms > 0", name="ck_scene_duration_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    script_version_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    order_no: Mapped[int] = mapped_column(nullable=False)
+    narration_text: Mapped[str] = mapped_column(Text, nullable=False)
+    on_screen_text: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    visual_brief: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    est_duration_ms: Mapped[int] = mapped_column(nullable=False)
+    claim_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default="[]")
+
+
+class Source(Base):
+    __tablename__ = "sources"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "id", name="uq_sources_channel_id_id"),
+        ForeignKeyConstraint(
+            ["channel_id", "project_id"],
+            ["projects.channel_id", "projects.id"],
+            ondelete="CASCADE",
+            name="fk_sources_project_same_channel",
+        ),
+        Index("ix_sources_channel_project", "channel_id", "project_id"),
+        CheckConstraint(
+            "source_type IN ('who', 'unicef', 'moh', 'hospital', 'association', 'paper', 'other')",
+            name="ck_source_type",
+        ),
+        CheckConstraint(
+            "credibility IN ('trusted', 'review', 'untrusted')", name="ck_source_credibility"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    publisher: Mapped[str] = mapped_column(String(240), nullable=False, server_default="")
+    source_type: Mapped[str] = mapped_column(String(30), nullable=False, server_default="other")
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accessed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    excerpt: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    credibility: Mapped[str] = mapped_column(String(20), nullable=False, server_default="review")
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        "metadata", JSONB, nullable=False, server_default="{}"
+    )
+
+
+class Claim(Base):
+    __tablename__ = "claims"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "id", name="uq_claims_channel_id_id"),
+        ForeignKeyConstraint(
+            ["channel_id", "project_id"],
+            ["projects.channel_id", "projects.id"],
+            ondelete="CASCADE",
+            name="fk_claims_project_same_channel",
+        ),
+        CheckConstraint("risk_level IN ('low', 'medium', 'high')", name="ck_claim_risk_level"),
+        CheckConstraint(
+            "status IN ('supported', 'unsupported', 'needs_review')", name="ck_claim_status"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    risk_level: Mapped[str] = mapped_column(String(20), nullable=False, server_default="medium")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="needs_review")
+
+
+class ClaimSource(Base):
+    __tablename__ = "claim_sources"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["channel_id", "claim_id"],
+            ["claims.channel_id", "claims.id"],
+            ondelete="CASCADE",
+            name="fk_claim_sources_claim_same_channel",
+        ),
+        ForeignKeyConstraint(
+            ["channel_id", "source_id"],
+            ["sources.channel_id", "sources.id"],
+            ondelete="CASCADE",
+            name="fk_claim_sources_source_same_channel",
+        ),
+    )
+
+    channel_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    claim_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    quote: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ProjectStatusHistory(Base):
+    __tablename__ = "project_status_history"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["channel_id", "project_id"],
+            ["projects.channel_id", "projects.id"],
+            ondelete="CASCADE",
+            name="fk_project_history_same_channel",
+        ),
+        Index("ix_project_history_channel_project", "channel_id", "project_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    from_status: Mapped[str] = mapped_column(String(30), nullable=False)
+    to_status: Mapped[str] = mapped_column(String(30), nullable=False)
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )

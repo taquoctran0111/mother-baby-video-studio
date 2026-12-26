@@ -104,6 +104,8 @@ class VoiceInput(NamedResource):
     provider: str = Field(min_length=1, max_length=100)
     provider_voice_id: str = Field(min_length=1, max_length=200)
     language: str = Field(default="vi", min_length=2, max_length=20)
+    gender: Literal["female", "male", "unspecified"] = "unspecified"
+    accent: Literal["northern", "central", "southern", "unspecified"] = "unspecified"
     settings: dict[str, JsonValue] = Field(default_factory=dict)
     is_default: bool = False
 

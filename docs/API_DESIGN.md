@@ -63,17 +63,25 @@ cấu hình trước khi đăng nhập. Chỉ có bootstrap CLI, không có API 
 | GET | /channels/{c}/projects/{p}/history |
 | GET/POST | /channels/{c}/projects/{p}/script-versions |
 | GET | /channels/{c}/projects/{p}/script-versions/{v} |
+| POST | /channels/{c}/projects/{p}/script-versions/{v}/submit |
 | POST | .../script-versions/{v}/approve · /reject |
-| GET/PUT | .../script-versions/{v}/scenes |
-| GET/POST/PATCH/DELETE | /channels/{c}/projects/{p}/sources |
-| GET/PATCH | /channels/{c}/projects/{p}/claims |
+| GET | /channels/{c}/projects/{p}/script-versions (includes scenes) |
+| GET/DELETE | /channels/{c}/projects/{p}/sources (claimed sources cannot be deleted) |
+| GET/POST | /channels/{c}/projects/{p}/claims |
+| PATCH | /channels/{c}/projects/{p}/claims/{claimId} |
+
+The Content Studio MVP crawls user-seeded HTTPS URLs only from `who.int`, `unicef.org`,
+and `moh.gov.vn`, without redirects; it rejects non-public DNS results, non-HTML responses,
+and content above 1 MB. Source-derived claim candidates start in `needs_review`. The initial
+script provider uses only reviewer-confirmed claims, requires 6–10 scenes and estimated
+60–90 seconds, and does not call an external LLM. Script edits append immutable versions.
 
 ### AI / Jobs
 | Method | Path | Mô tả |
 |---|---|---|
 | POST | /channels/{c}/projects/{p}/research | 202 job |
 | POST | /channels/{c}/projects/{p}/script:generate | 202 job |
-| POST | /channels/{c}/projects/{p}/assets:generate `{ kinds: [image,tts,subtitle], sceneIds? }` | 202 |
+| POST | /channels/{c}/projects/{p}/assets:generate | allowed only after script approval |
 | GET | /channels/{c}/jobs?projectId=&type=&status= | |
 | GET | /channels/{c}/jobs/{id} (kèm logs) | |
 | POST | /channels/{c}/jobs/{id}/retry · /cancel | |
@@ -81,11 +89,20 @@ cấu hình trước khi đăng nhập. Chỉ có bootstrap CLI, không có API 
 ### Assets
 | Method | Path |
 |---|---|
-| GET | /channels/{c}/assets?type=&projectId=&reusable= |
-| POST | /channels/{c}/assets (upload) |
-| GET | /channels/{c}/assets/{id}/download (signed URL/stream) |
-| PATCH | /channels/{c}/assets/{id} (tags, status approve/reject) |
-| GET/PUT | /channels/{c}/projects/{p}/subtitles |
+| GET | /channels/{c}/projects/{p}/assets |
+| POST | /channels/{c}/projects/{p}/assets/upload (raw PNG/WAV; license header required) |
+| GET | /channels/{c}/projects/{p}/assets/{assetId}/file |
+| PATCH | /channels/{c}/projects/{p}/assets/{assetId}/review |
+| POST | /channels/{c}/projects/{p}/assets/jobs/image (one scene, optional visualBrief) |
+| POST | /channels/{c}/projects/{p}/assets/jobs/voice (one scene, channel voice profile) |
+| GET | /channels/{c}/projects/{p}/assets/jobs · POST /jobs/{jobId}/retry |
+| GET | /channels/{c}/projects/{p}/assets/subtitles · PUT /audio/{assetId}/subtitles |
+| GET | /channels/{c}/projects/{p}/assets/usage |
+
+Generation and upload require an approved project moved to `assets`. Media is channel/project
+scoped; PNG and WAV uploads are streamed with a configured byte limit and validated by file
+structure. Retry is explicit because an interrupted provider request may still be billable.
+Subtitle cue updates require ordered, non-overlapping timestamps within the audio duration.
 
 ### Video
 | Method | Path |

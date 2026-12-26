@@ -45,13 +45,18 @@ Bảng **không** channel-scoped: `users`, `channels`, `audit_logs` (có `channe
 | claim_sources | claim_id, source_id, quote | liên kết claim ↔ nguồn |
 | review_decisions | id, channel_id, project_id, target_type (script/assets/video), target_id, decision (approve/reject/revise), comment, reviewer_id |
 
+P3 implementation stores scene text directly in append-only `script_versions` plus `scenes`.
+`projects.current_script_version_id` and all project child tables use same-channel composite
+foreign keys. `claims` link to fetched `sources` through `claim_sources`; AI job input/output
+are JSONB and each project change records `project_status_history`.
+
 ### 3.3 Assets **[P4]**
 | Bảng | Cột chính |
 |---|---|
-| assets | id, channel_id, project_id?, scene_id?, type (image/audio/subtitle/video/logo/music), storage_key, mime, size_bytes, checksum_sha256, width/height/duration_ms, origin (ai/upload), provider, prompt, status (generated/approved/rejected), reusable bool, tags text[], license_note |
-| voice_profiles | id, channel_id, name, provider, provider_voice_id, language, settings JSONB, sample_asset_id?, is_default |
+| assets | id, channel_id, project_id, scene_id?, generated_by_job_id?, type (image/audio), storage_key, mime, size_bytes, checksum_sha256, width/height/duration_ms, origin (ai/upload), provider, prompt, status (generated/approved/rejected), reusable bool, license_note |
+| voice_profiles | id, channel_id, name, provider, provider_voice_id, language, gender, accent, settings JSONB, is_default |
 | video_templates | id, channel_id? (null = hệ thống), name, engine_template_key, version, default_spec JSONB, is_active |
-| subtitle_tracks | id, channel_id, project_id, audio_asset_id, language, cues JSONB (startMs,endMs,text), source (tts_alignment/forced_alignment/manual) |
+| subtitle_tracks | id, channel_id, project_id, audio_asset_id (unique), language, cues JSONB (startMs,endMs,text), source (tts_alignment/manual) |
 
 ### 3.4 Jobs **[P3 ai_jobs, P5 render_jobs]**
 | Bảng | Cột chính |
@@ -80,8 +85,8 @@ affiliate_products (id, channel_id, name, url, commission_rate, network), affili
 ### 3.7 Cost **[P3 provider_usage_records, P7 còn lại]**
 | Bảng | Cột chính |
 |---|---|
-| provider_usage_records | id, channel_id, project_id?, job_type/job_id, provider, model, kind (text/image/tts/search), units JSONB (input_tokens, output_tokens, chars, images, seconds), cost_amount, currency, pricing_snapshot JSONB, created_at |
-| production_costs | id, channel_id, project_id, category (ai_text/image/tts/render/storage/manual_review/other), amount, currency, source (usage_record/manual), usage_record_id?, note, occurred_at |
+| provider_usage_records | id, channel_id, project_id, job_id, provider, model, kind (image/tts), status (started/completed/failed/unknown), units JSONB, cost_amount?, currency, pricing_snapshot JSONB, request_id?, error_message?, created_at, finished_at |
+| production_costs | id, channel_id, project_id, category (ai_image/tts), amount, currency, source (usage_record), usage_record_id, note, occurred_at |
 
 Chi phí render/storage/nhân công: ghi `production_costs` (render: giây × đơn giá cấu hình; manual: phút duyệt × đơn giá).
 
@@ -120,3 +125,8 @@ users ─< channel_members >─ channels ─┬─ brand_profiles (1-1)
 | 0009 | monetization tables |
 
 Mỗi migration: có `downgrade`, test chạy upgrade/downgrade trên DB trống, seed dữ liệu qua script riêng (không trong migration, trừ dữ liệu tham chiếu bắt buộc).
+
+Implementation migration `4a3d1f8c2b70` extends voice metadata and AI job attempts, and creates
+channel/project-scoped assets, subtitle tracks, provider usage records, and provider production
+costs. Provider prices are snapshotted per call; unknown outcomes keep cost nullable rather than
+reporting a fabricated amount.

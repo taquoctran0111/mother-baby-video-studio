@@ -108,3 +108,5 @@ Các integration test channel cần PostgreSQL và Redis riêng cho thử nghi�
 `redis://...` trước khi chạy pytest. Test PostgreSQL tạo schema tạm trong transaction
 và rollback khi kết thúc; test đăng nhập sử dụng Redis để kiểm tra rate limit.
 Nếu thiếu biến cần thiết, các test tương ứng được bỏ qua.
+
+Test case và hướng dẫn dựng môi trường P3/P4 bằng Docker Phase 2: [docs/TEST_CASES_P3_P4.md](docs/TEST_CASES_P3_P4.md).

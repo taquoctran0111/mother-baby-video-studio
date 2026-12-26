@@ -18,6 +18,7 @@ const editing = ref('')
 const form = reactive({
   name: '', slug: '', description: '', parentId: '', isActive: true,
   provider: '', providerVoiceId: '', language: 'vi', isDefault: false,
+  gender: 'unspecified' as VoiceProfile['gender'], accent: 'unspecified' as VoiceProfile['accent'],
   platform: 'youtube' as SocialAccount['platform'], handle: '', externalId: '',
   engineTemplateKey: '', version: '1', json: '{}',
 })
@@ -31,6 +32,7 @@ function reset(): void {
   Object.assign(form, {
     name: '', slug: '', description: '', parentId: '', isActive: true,
     provider: '', providerVoiceId: '', language: 'vi', isDefault: false,
+    gender: 'unspecified', accent: 'unspecified',
     platform: 'youtube', handle: '', externalId: '', engineTemplateKey: '', version: '1', json: '{}',
   })
 }
@@ -61,7 +63,8 @@ function edit(item: Item): void {
   } else if ('providerVoiceId' in item) {
     Object.assign(form, {
       name: item.name, provider: item.provider, providerVoiceId: item.providerVoiceId,
-      language: item.language, isDefault: item.isDefault, json: JSON.stringify(item.settings, null, 2),
+      language: item.language, gender: item.gender, accent: item.accent,
+      isDefault: item.isDefault, json: JSON.stringify(item.settings, null, 2),
     })
   } else if ('platform' in item) {
     Object.assign(form, { platform: item.platform, handle: item.handle, externalId: item.externalId ?? '' })
@@ -86,7 +89,8 @@ async function save(): Promise<void> {
     } else if (props.kind === 'voice-profiles') {
       await saveResource(id, 'voice-profiles', {
         name: form.name, provider: form.provider, providerVoiceId: form.providerVoiceId,
-        language: form.language, isDefault: form.isDefault, settings: parseJsonObject(form.json),
+        language: form.language, gender: form.gender, accent: form.accent,
+        isDefault: form.isDefault, settings: parseJsonObject(form.json),
       }, itemId)
     } else if (props.kind === 'social-accounts') {
       await saveResource(id, 'social-accounts', {
@@ -224,6 +228,7 @@ onMounted(load)
             v-model="form.provider"
             required
           ></label>
+          <small>Đối với TTS, nhập chính xác elevenlabs và chọn hồ sơ giọng tiếng Việt miền Bắc.</small>
           <label>Mã giọng đọc <input
             v-model="form.providerVoiceId"
             required
@@ -232,6 +237,21 @@ onMounted(load)
             v-model="form.language"
             required
           ></label>
+          <label>Giới tính giọng
+            <select v-model="form.gender">
+              <option value="unspecified">Chưa xác định</option>
+              <option value="female">Nữ</option>
+              <option value="male">Nam</option>
+            </select>
+          </label>
+          <label>Vùng giọng
+            <select v-model="form.accent">
+              <option value="unspecified">Chưa xác định</option>
+              <option value="northern">Miền Bắc</option>
+              <option value="central">Miền Trung</option>
+              <option value="southern">Miền Nam</option>
+            </select>
+          </label>
           <label>Cấu hình (JSON) <textarea
             v-model="form.json"
             rows="4"

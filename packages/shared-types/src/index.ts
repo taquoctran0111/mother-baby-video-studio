@@ -56,6 +56,8 @@ export interface VoiceProfile extends ResourceBase {
   provider: string
   providerVoiceId: string
   language: string
+  gender: 'female' | 'male' | 'unspecified'
+  accent: 'northern' | 'central' | 'southern' | 'unspecified'
   settings: Record<string, JsonValue>
   isDefault: boolean
 }
