@@ -31,6 +31,29 @@ export async function refreshAccess(): Promise<string> {
   return data.accessToken
 }
 
+export async function authenticatedFetch(path: string, signal: AbortSignal): Promise<Response> {
+  const base = new URL(apiClient.defaults.baseURL ?? '/', window.location.origin)
+  const url = new URL(path, base)
+  const request = () => fetch(url, {
+    credentials: 'include',
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    signal,
+  })
+  let response = await request()
+  if (response.status === 401) {
+    refreshPromise ??= refreshAccess().finally(() => { refreshPromise = null })
+    try {
+      await refreshPromise
+    } catch (reason) {
+      setAccessToken(null)
+      window.dispatchEvent(new Event('session-expired'))
+      throw reason
+    }
+    response = await request()
+  }
+  return response
+}
+
 export async function logout(): Promise<void> {
   const csrf = csrfToken()
   try {

@@ -3,18 +3,24 @@
   "private": true,
   "type": "module",
   "version": "0.1.0",
+  "exports": "./src/DemoVideo.tsx",
   "scripts": {
     "dev": "remotion studio",
-    "build": "tsc --noEmit",
+    "build": "tsc --noEmit && esbuild src/cli.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/cli.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
-    "render:demo": "remotion render DemoVideo out/demo.mp4 --codec=h264"
+    "snapshot:render": "node scripts/render-snapshot.mjs",
+    "snapshot:check": "node scripts/compare-snapshot.mjs",
+    "render:demo": "remotion render infographic-v1 out/demo.mp4 --codec=h264"
   },
   "dependencies": {
     "@mother-baby/design-tokens": "workspace:*",
     "@mother-baby/video-contracts": "workspace:*",
+    "@remotion/bundler": "4.0.551",
     "@remotion/cli": "4.0.551",
     "@remotion/eslint-config": "4.0.551",
+    "@remotion/renderer": "4.0.551",
+    "ajv": "^8.20.0",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "remotion": "4.0.551"
@@ -25,6 +31,8 @@
     "@typescript-eslint/parser": "^8.50.0",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
+    "@types/node": "^24.10.4",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.2",
     "typescript": "~5.9.3"
   }

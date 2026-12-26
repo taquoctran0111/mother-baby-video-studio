@@ -12,14 +12,22 @@
   },
   "dependencies": {
     "@mother-baby/shared-types": "workspace:*",
+    "@mother-baby/video-contracts": "workspace:*",
+    "@mother-baby/video-engine": "workspace:*",
+    "@remotion/player": "4.0.551",
     "axios": "^1.13.2",
     "pinia": "^3.0.4",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3",
+    "remotion": "4.0.551",
     "vue": "^3.5.25",
     "vue-router": "^4.6.4"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.2",
     "@types/node": "^24.10.4",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-vue": "^6.0.3",
     "@vue/eslint-config-typescript": "^14.6.0",
     "eslint": "^9.39.2",

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "templateKey": "infographic-v1",
+  "meta": { "channelId": "demo", "projectId": "demo", "scriptVersionId": "v1", "title": "Vietnamese rendering" },
+  "output": { "width": 1080, "height": 1920, "fps": 30, "format": "mp4", "durationMs": 1000 },
+  "theme": { "colors": { "primary": "#315f73", "secondary": "#e8a87c", "background": "#f5f1e8", "text": "#173744" }, "fontFamily": "DejaVu Sans" },
+  "scenes": [
+    { "id": "1", "order": 1, "startMs": 0, "durationMs": 1000, "layout": "title-bullets", "narrationText": "", "content": { "title": "Tiếng Việt: yêu thương" }, "visuals": [], "transition": { "type": "fade", "durationMs": 100 } }
+  ],
+  "subtitles": { "style": "default", "cues": [{ "startMs": 0, "endMs": 1000, "text": "Chữ ấ, ể, ự và ươ phải hiển thị rõ." }] },
+  "assets": {}
+}

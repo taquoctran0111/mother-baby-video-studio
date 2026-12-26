@@ -1,0 +1,136 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VideoSpec v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "templateKey", "meta", "output", "theme", "scenes", "assets"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "templateKey": { "const": "infographic-v1" },
+    "meta": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channelId", "projectId", "scriptVersionId", "title"],
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1 },
+        "projectId": { "type": "string", "minLength": 1 },
+        "scriptVersionId": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 }
+      }
+    },
+    "output": {
+      "type": "object", "additionalProperties": false,
+      "required": ["width", "height", "fps", "format", "durationMs"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 2, "maximum": 4096, "multipleOf": 2 },
+        "height": { "type": "integer", "minimum": 2, "maximum": 4096, "multipleOf": 2 },
+        "fps": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "format": { "const": "mp4" },
+        "durationMs": { "type": "integer", "minimum": 1, "maximum": 600000 }
+      }
+    },
+    "theme": {
+      "type": "object", "additionalProperties": false, "required": ["colors", "fontFamily"],
+      "properties": {
+        "colors": {
+          "type": "object", "additionalProperties": false,
+          "required": ["primary", "secondary", "background", "text"],
+          "properties": {
+            "primary": { "$ref": "#/definitions/color" },
+            "secondary": { "$ref": "#/definitions/color" },
+            "background": { "$ref": "#/definitions/color" },
+            "text": { "$ref": "#/definitions/color" }
+          }
+        },
+        "fontFamily": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "logo": {
+          "type": "object", "additionalProperties": false, "required": ["assetRef", "position"],
+          "properties": { "assetRef": { "$ref": "#/definitions/ref" }, "position": { "enum": ["top-right", "top-left"] } }
+        }
+      }
+    },
+    "audio": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "voiceover": { "$ref": "#/definitions/audio" },
+        "music": {
+          "type": "object", "additionalProperties": false, "required": ["assetRef", "volume", "ducking"],
+          "properties": { "assetRef": { "$ref": "#/definitions/ref" }, "volume": { "type": "number", "minimum": 0, "maximum": 1 }, "ducking": { "type": "boolean" } }
+        }
+      }
+    },
+    "scenes": {
+      "type": "array", "minItems": 1, "maxItems": 200,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "order", "startMs", "durationMs", "layout", "narrationText", "content", "visuals", "transition"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "order": { "type": "integer", "minimum": 1 },
+          "startMs": { "$ref": "#/definitions/time" },
+          "durationMs": { "type": "integer", "minimum": 1 },
+          "layout": { "enum": ["title-bullets", "stat-highlight", "comparison", "steps", "image-focus", "outro-disclaimer"] },
+          "kind": { "enum": ["hook", "context", "information", "comparison", "checklist", "warning", "outro"] },
+          "narrationText": { "type": "string" },
+          "narration": { "$ref": "#/definitions/audio" },
+          "content": {
+            "type": "object", "additionalProperties": false, "required": ["title"],
+            "properties": {
+              "title": { "type": "string" },
+              "bullets": { "type": "array", "maxItems": 10, "items": { "type": "string" } },
+              "highlight": {
+                "type": "object", "additionalProperties": false, "required": ["value", "label"],
+                "properties": { "value": { "type": "string" }, "label": { "type": "string" } }
+              },
+              "cta": { "type": "string" }
+            }
+          },
+          "visuals": {
+            "type": "array", "maxItems": 1,
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["type", "assetRef", "fit"],
+              "properties": { "type": { "const": "image" }, "assetRef": { "$ref": "#/definitions/ref" }, "fit": { "enum": ["cover", "contain"] }, "motion": { "enum": ["kenburns", "none"] } }
+            }
+          },
+          "transition": {
+            "type": "object", "additionalProperties": false, "required": ["type", "durationMs"],
+            "properties": { "type": { "enum": ["fade", "slide", "none"] }, "durationMs": { "$ref": "#/definitions/time" } }
+          },
+          "animation": { "enum": ["fade", "slide", "zoom", "pop", "stagger", "text-reveal"] }
+        }
+      }
+    },
+    "subtitles": {
+      "type": "object", "additionalProperties": false, "required": ["style", "cues"],
+      "properties": {
+        "style": { "const": "default" },
+        "cues": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["startMs", "endMs", "text"],
+            "properties": { "startMs": { "$ref": "#/definitions/time" }, "endMs": { "$ref": "#/definitions/time" }, "text": { "type": "string", "minLength": 1 } }
+          }
+        }
+      }
+    },
+    "disclaimer": {
+      "type": "object", "additionalProperties": false, "required": ["text", "showAtMs", "durationMs"],
+      "properties": { "text": { "type": "string" }, "showAtMs": { "$ref": "#/definitions/time" }, "durationMs": { "type": "integer", "minimum": 1 } }
+    },
+    "assets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["kind", "path"],
+        "properties": { "kind": { "enum": ["image", "audio"] }, "path": { "type": "string", "minLength": 1 }, "durationMs": { "type": "integer", "minimum": 1 } }
+      }
+    }
+  },
+  "definitions": {
+    "ref": { "type": "string", "minLength": 1 },
+    "time": { "type": "integer", "minimum": 0 },
+    "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+    "audio": {
+      "type": "object", "additionalProperties": false, "required": ["assetRef", "volume"],
+      "properties": { "assetRef": { "$ref": "#/definitions/ref" }, "volume": { "type": "number", "minimum": 0, "maximum": 1 } }
+    }
+  }
+}

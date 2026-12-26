@@ -4,6 +4,15 @@ from pathlib import Path
 from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+REPOSITORY_ROOT = next(
+    (
+        parent
+        for parent in Path(__file__).resolve().parents
+        if (parent / "pnpm-workspace.yaml").is_file()
+    ),
+    Path.cwd(),
+)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -27,6 +36,14 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("ASSET_STORAGE_PATH", "LOCAL_STORAGE_ROOT"),
     )
     asset_max_bytes: int = 20 * 1024 * 1024
+    video_schema_path: Path = REPOSITORY_ROOT / "packages/video-contracts/video-spec.schema.json"
+    video_engine_cli: Path = REPOSITORY_ROOT / "apps/video-engine/dist/cli.js"
+    render_storage_path: Path = Path("storage/renders")
+    render_timeout_seconds: int = Field(default=3600, gt=0)
+    render_cost_per_minute_usd: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
+    render_engine_version: str = "0.1.0"
+    video_engine_root: Path = REPOSITORY_ROOT
+    ffprobe_executable: str = "ffprobe"
     auth_cookie_secure: bool = True
     cors_origins: list[str] = ["http://localhost:4173", "http://127.0.0.1:4173"]
 

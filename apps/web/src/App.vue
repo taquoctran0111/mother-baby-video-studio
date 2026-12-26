@@ -153,6 +153,7 @@ onUnmounted(() => window.removeEventListener('session-expired', sessionExpired))
           <RouterLink :to="`/c/${activeChannel}`">Tổng quan</RouterLink>
           <RouterLink :to="`/c/${activeChannel}/content-studio`">Content Studio</RouterLink>
           <RouterLink :to="`/c/${activeChannel}/assets`">Assets & Voice</RouterLink>
+          <RouterLink :to="`/c/${activeChannel}/video`">Video Studio</RouterLink>
           <RouterLink :to="`/c/${activeChannel}/brand`">Thương hiệu</RouterLink>
           <RouterLink :to="`/c/${activeChannel}/content`">Nội dung</RouterLink>
           <RouterLink :to="`/c/${activeChannel}/voice`">Giọng đọc</RouterLink>

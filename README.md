@@ -110,3 +110,20 @@ và rollback khi kết thúc; test đăng nhập sử dụng Redis để kiểm 
 Nếu thiếu biến cần thiết, các test tương ứng được bỏ qua.
 
 Test case và hướng dẫn dựng môi trường P3/P4 bằng Docker Phase 2: [docs/TEST_CASES_P3_P4.md](docs/TEST_CASES_P3_P4.md).
+
+### Video Studio (P5)
+
+Sau khi migration và `worker-render` đã chạy, chuyển dự án có kịch bản đã duyệt sang
+giai đoạn asset. Mỗi scene cần ảnh và audio được duyệt cùng phụ đề; tổng thời lượng
+audio phải từ 60 đến 90 giây. Trong **Video Studio**, chọn dự án để xem trước, render,
+theo dõi tiến độ, hủy, xem/tải MP4 và duyệt thành phẩm. Retry chỉ áp dụng cho lỗi
+render hoặc timeout. Chạy `alembic upgrade head` để áp dụng migration hủy render.
+
+Chi phí được tính theo thời gian worker thực tế và `RENDER_COST_PER_MINUTE_USD` tại
+thời điểm xếp hàng. Nếu chưa cấu hình đơn giá thì chi phí được để trống, không coi
+là miễn phí. Video và lịch sử render được lưu trong volume `storage`; không xóa
+asset nguồn nếu còn cần render lại snapshot. Chi tiết cấu hình logo, nhạc và CTA
+trong [Video Contracts](docs/VIDEO_CONTRACTS.md).
+
+Sau khi sửa schema, chạy `corepack pnpm --filter @mother-baby/video-contracts generate`
+và kiểm tra bằng `corepack pnpm --filter @mother-baby/video-contracts check:generated`.

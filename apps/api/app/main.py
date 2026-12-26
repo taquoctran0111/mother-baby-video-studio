@@ -17,6 +17,7 @@ from app.modules.channel_api import router as channel_router
 from app.modules.channel_service import Conflict, InvalidInput
 from app.modules.channels import ChannelForbidden, ChannelNotFound
 from app.modules.content_api import router as content_router
+from app.modules.video_api import router as video_router
 
 
 @asynccontextmanager
@@ -42,6 +43,7 @@ app.include_router(auth_router)
 app.include_router(channel_router)
 app.include_router(content_router)
 app.include_router(asset_router)
+app.include_router(video_router)
 
 
 @app.exception_handler(ChannelNotFound)

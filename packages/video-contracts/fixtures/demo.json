@@ -1,7 +1,11 @@
 {
-  "title": "Mother & Baby Health",
-  "durationInFrames": 90,
-  "fps": 30,
-  "width": 1080,
-  "height": 1920
+  "schemaVersion": 1,
+  "templateKey": "infographic-v1",
+  "meta": { "channelId": "demo", "projectId": "demo", "scriptVersionId": "v1", "title": "Render smoke test" },
+  "output": { "width": 108, "height": 192, "fps": 30, "format": "mp4", "durationMs": 1000 },
+  "theme": { "colors": { "primary": "#315f73", "secondary": "#e8a87c", "background": "#f5f1e8", "text": "#173744" }, "fontFamily": "Arial, sans-serif" },
+  "scenes": [
+    { "id": "1", "order": 1, "startMs": 0, "durationMs": 1000, "layout": "title-bullets", "narrationText": "", "content": { "title": "Hello" }, "visuals": [], "transition": { "type": "fade", "durationMs": 100 } }
+  ],
+  "assets": {}
 }

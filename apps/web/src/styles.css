@@ -94,6 +94,10 @@ p { line-height: 1.5; }
 .asset-library-item { display: grid; grid-template-columns: 110px minmax(120px, 1fr) auto; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #edf1f7; }
 .asset-library-item img { width: 100%; max-height: 100px; object-fit: contain; }
 .asset-library-item p { margin: 4px 0; color: #657187; }
+.video-actions { margin: 16px 0; flex-wrap: wrap; }
+.video-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.video-output { display: block; width: min(100%, 360px); margin: 16px 0; }
+.video-job { border-bottom: 1px solid #edf1f7; padding: 12px 0; }
 @media (max-width: 760px) {
   .topbar { flex-wrap: wrap; gap: 12px; padding: 14px; }
   .logo { min-width: auto; }
@@ -104,6 +108,7 @@ p { line-height: 1.5; }
   .nav-title { display: none; }
   .page { padding: 24px 16px; }
   .form-grid, .resource-layout { grid-template-columns: 1fr; }
+  .video-grid { grid-template-columns: 1fr; }
   .asset-stage-callout, .asset-toolbar, .asset-scene-heading { align-items: stretch; flex-direction: column; }
   .asset-upload-form { grid-template-columns: 1fr; }
   .asset-scene-heading .actions { justify-content: start; }

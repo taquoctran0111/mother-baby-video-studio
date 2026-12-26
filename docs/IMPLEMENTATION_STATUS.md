@@ -3,8 +3,8 @@
 > Đọc file này ĐẦU TIÊN mỗi task. Cập nhật sau mỗi task/giai đoạn.
 
 ## Giai đoạn hiện tại
-**P3–P4 — Content/Research và Asset/Voice Studio** (MVP đã triển khai; cần nghiệm thu
-database tích hợp và provider live theo [test plan P3/P4](TEST_CASES_P3_P4.md)).
+**P3–P5 MVP** (P3/P4 vẫn cần nghiệm thu database tích hợp và
+provider live theo [test plan P3/P4](TEST_CASES_P3_P4.md)).
 
 ## Module đã hoàn thành
 | Hạng mục | Trạng thái |
@@ -13,7 +13,7 @@ database tích hợp và provider live theo [test plan P3/P4](TEST_CASES_P3_P4.m
 | Skeleton monorepo và cấu hình dev | Hoàn thành |
 | Docker Compose: PostgreSQL, Redis, API, Web, Celery, Beat | Hoàn thành |
 | FastAPI health check và test mẫu | Hoàn thành |
-| Remotion video demo | Hoàn thành |
+| Video Rendering Engine: spec, preview, render worker, metadata/cost, review | MVP |
 | Content Studio: projects/ideas, research sources, claims, immutable scripts/scenes, review gate | MVP |
 | AI jobs qua Celery và provider contracts | MVP |
 | Asset/Voice Studio: scene assets, audio, subtitles, usage/cost, review | MVP |
@@ -40,7 +40,10 @@ P1 còn các hạng mục audit/contract được ghi bên dưới; P2 project/i
 - P1: audit đăng nhập/thất bại và sinh contract OpenAPI/shared-types chưa hoàn tất.
 - P3: chưa cấu hình LLM provider ngoài; script provider mặc định chỉ lắp ghép claims đã duyệt.
 - P4: code path và test mock đã triển khai; live provider/DB acceptance còn chờ.
-- P5–P10: chưa triển khai.
+- P5: đã có trạng thái video suy ra và gate kiểm tra video được duyệt; project state
+  machine/publishing task hoàn chỉnh thuộc P6. Cần nghiệm thu với dữ liệu, provider
+  và cấu hình triển khai thực tế trước khi dùng sản xuất.
+- P6–P10: chưa triển khai.
 
 ## Quyết định kiến trúc (chi tiết: ARCHITECTURE.md §3)
 - Monorepo: `apps/{web,api,video-engine}`, `packages/{shared-types,video-contracts,design-tokens}`; JS dùng pnpm workspaces, Python dùng uv.
@@ -117,10 +120,26 @@ Không còn vấn đề chặn P0. Lưu ý theo dõi: chất lượng giọng mi
   trên DB của ứng dụng, tạo sample audio và reviewer xác nhận chất lượng/medical safety.
 
 ## Bước tiếp theo
-1. Cấu hình API keys và đơn giá provider; chạy migration/integration tests trên PostgreSQL thật.
-2. Nghe sample ElevenLabs tiếng Việt miền Bắc và reviewer xác nhận trước khi dùng sản xuất.
-3. Hoàn thiện adapter LLM có schema validation; giữ nguyên cổng claim/source review.
-4. Đóng các acceptance criteria P1 còn thiếu.
+1. Nghiệm thu P5 bằng dữ liệu đã duyệt, chi phí và môi trường triển khai thực tế;
+   tích hợp cổng publish và project-level video state khi triển khai P6.
+2. Cấu hình API keys và đơn giá provider; chạy migration/integration tests trên PostgreSQL thật.
+3. Nghe sample ElevenLabs tiếng Việt miền Bắc và reviewer xác nhận trước khi dùng sản xuất.
+4. Hoàn thiện adapter LLM có schema validation; giữ nguyên cổng claim/source review.
+5. Đóng các acceptance criteria P1 còn thiếu.
+
+## P5 — Video Rendering Engine (MVP)
+- Composition Remotion tái sử dụng, VideoSpec/schema, logo/theme/CTA, subtitles,
+  narration và nhạc nền; preview Vue dùng cùng composition.
+- Render job có snapshot spec/checksum, fingerprint engine, trạng thái, progress,
+  retry có giới hạn, output MP4, ffprobe, review và chi phí tùy cấu hình.
+- Worker riêng qua Celery và local storage; web nhận tiến độ qua SSE có xác thực. Các cổng
+  script/asset phải được đáp ứng; video chưa tự được duyệt hoặc xuất bản.
+- Đã kiểm tra migration trên PostgreSQL tách biệt, render 60 giây từ asset đã duyệt
+  và luồng API → Redis → Celery → tải MP4 có xác thực, kèm chi phí cấu hình thử.
+- Image web build và kiểm tra cấu hình Nginx; image render chạy smoke test MP4
+  H.264/AAC và có fingerprint engine khớp với máy host.
+- Có hủy render hợp tác, trạng thái video và gate cho P6; đã kiểm tra hủy thực tế qua
+  API/Celery. CI kiểm tra types sinh từ schema, smoke MP4 và snapshot chữ tiếng Việt.
 
 ## Nhật ký
 | Ngày | Thay đổi |

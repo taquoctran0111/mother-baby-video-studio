@@ -435,6 +435,77 @@ class SubtitleTrack(TimestampMixin, Base):
     source: Mapped[str] = mapped_column(String(30), nullable=False)
 
 
+class RenderJob(Base):
+    __tablename__ = "render_jobs"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "id", name="uq_render_jobs_channel_id_id"),
+        UniqueConstraint("channel_id", "idempotency_key", name="uq_render_jobs_idempotency"),
+        ForeignKeyConstraint(
+            ["channel_id", "project_id"],
+            ["projects.channel_id", "projects.id"],
+            ondelete="CASCADE",
+            name="fk_render_jobs_project_same_channel",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'cancelling', 'cancelled', 'succeeded', 'failed')",
+            name="ck_render_jobs_status",
+        ),
+        CheckConstraint("progress_pct BETWEEN 0 AND 100", name="ck_render_jobs_progress"),
+        CheckConstraint("attempt > 0 AND max_attempts > 0", name="ck_render_jobs_attempt"),
+        Index(
+            "uq_render_jobs_active_project",
+            "channel_id",
+            "project_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running', 'cancelling')"),
+        ),
+        Index("ix_render_jobs_channel_project_created", "channel_id", "project_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    channel_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="queued")
+    progress_pct: Mapped[int] = mapped_column(nullable=False, server_default="0")
+    attempt: Mapped[int] = mapped_column(nullable=False, server_default="1")
+    max_attempts: Mapped[int] = mapped_column(nullable=False, server_default="3")
+    retry_of_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("render_jobs.id", ondelete="SET NULL"), unique=True
+    )
+    source_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("render_jobs.id", ondelete="SET NULL")
+    )
+    operation: Mapped[str] = mapped_column(String(20), nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(200))
+    video_spec: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    asset_checksums: Mapped[dict[str, str]] = mapped_column(JSONB, nullable=False)
+    engine_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    engine_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    celery_task_id: Mapped[str | None] = mapped_column(String(200))
+    error_code: Mapped[int | None] = mapped_column()
+    error_message: Mapped[str | None] = mapped_column(Text)
+    output_key: Mapped[str | None] = mapped_column(Text)
+    output_size_bytes: Mapped[int | None] = mapped_column()
+    output_checksum_sha256: Mapped[str | None] = mapped_column(String(64))
+    output_duration_ms: Mapped[int | None] = mapped_column()
+    render_seconds: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    cost_rate_per_minute: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    cost_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ProviderUsageRecord(Base):
     __tablename__ = "provider_usage_records"
     __table_args__ = (

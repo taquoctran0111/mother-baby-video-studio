@@ -17,6 +17,7 @@ export const router = createRouter({
     { path: '/c/:channelId', component: ChannelDashboard },
     { path: '/c/:channelId/content-studio', component: ContentStudio },
     { path: '/c/:channelId/assets', component: AssetStudio },
+    { path: '/c/:channelId/video', component: () => import('./views/VideoStudio.vue') },
     { path: '/c/:channelId/edit', component: ChannelForm },
     { path: '/c/:channelId/brand', component: BrandSettings },
     { path: '/c/:channelId/content', component: ContentSettings },
