@@ -41,6 +41,18 @@ Mã HTTP: 400 validation, 401, 403, 404, 409 (conflict/invalid transition), 422 
 | GET/POST/PATCH | /channels/{channelId}/templates |
 | GET/POST/PATCH/DELETE | /channels/{channelId}/social-accounts |
 
+Triển khai hiện tại: channel được tạo bằng cấu hình mặc định hoặc `sourceChannelId`
+của channel mà user có quyền đọc. Sao chép brand/settings/categories/voice/templates,
+không sao chép members/social accounts. `DELETE /channels/{channelId}` xóa vĩnh viễn.
+Brand/settings do owner sửa; category, voice, template và social account do editor
+trở lên sửa; viewer trở lên được đọc. Mọi ID con được lọc theo channel.
+Social account chỉ chứa metadata đăng thủ công; API từ chối trường token.
+
+Đăng nhập trả `accessToken` JWT và refresh token qua cookie HttpOnly, SameSite=Strict.
+Refresh/logout yêu cầu origin được cấu hình và header `X-CSRF-Token` khớp cookie
+`csrf_token`; refresh token được xoay vòng và chỉ lưu hash. `JWT_SECRET` phải được
+cấu hình trước khi đăng nhập. Chỉ có bootstrap CLI, không có API đăng ký user công khai.
+
 ### Content
 | Method | Path |
 |---|---|

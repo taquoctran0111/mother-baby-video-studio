@@ -77,7 +77,7 @@ services:
       context: .
       dockerfile: infrastructure/docker/web.Dockerfile
       args:
-        VITE_API_URL: http://localhost:8000
+        VITE_API_URL: ${WEB_API_URL:-http://localhost:8000}
     ports:
       - "${WEB_PORT:-4173}:80"
     depends_on:

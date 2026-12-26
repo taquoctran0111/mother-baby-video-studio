@@ -36,6 +36,35 @@ corepack pnpm install
 docker compose up --build
 ```
 
+### Khởi tạo multi-channel lần đầu
+
+1. Trong `.env`, đặt `JWT_SECRET` thành giá trị ngẫu nhiên riêng, ít nhất 32 byte
+   (có thể tạo bằng `python -c "import secrets; print(secrets.token_urlsafe(48))"`).
+   Không đưa giá trị thật vào Git. Với HTTP local, đặt `AUTH_COOKIE_SECURE=false`;
+   khi dùng HTTPS phải đặt `true`. `CORS_ORIGINS` phải chứa đúng origin của web,
+   và `WEB_API_URL` là địa chỉ API mà trình duyệt truy cập.
+2. Sau khi các container đã chạy, áp dụng migration:
+
+   ```powershell
+   docker compose exec api alembic -c apps/api/alembic.ini upgrade head
+   ```
+
+3. Tạo owner và kênh **Mother & Baby Health** đúng một lần trên database trống:
+
+   ```powershell
+   docker compose exec api python -m app.bootstrap --email owner@example.com --name "Owner"
+   ```
+
+   Lệnh yêu cầu nhập mật khẩu tương tác (tối thiểu 12 ký tự). Không có đăng ký
+   công khai hoặc màn hình tạo thêm user trong giai đoạn này. Đăng nhập tại web
+   bằng tài khoản vừa tạo. Không chạy bootstrap trên database đã có user hoặc channel.
+
+Channel mới có thể dùng cấu hình mặc định hoặc sao chép thương hiệu, settings,
+categories, voice profiles và video templates từ kênh mà người tạo được phép xem.
+Thành viên và social account không được sao chép. Xóa channel là thao tác vĩnh viễn.
+Social account chỉ lưu thông tin phục vụ đăng thủ công; chưa kết nối OAuth và
+không nhận token. Không đưa API key, mật khẩu hoặc token vào các trường JSON.
+
 ### Địa chỉ
 
 - Web: http://localhost:4173
@@ -73,3 +102,9 @@ ruff check .
 mypy app
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
+
+Các integration test channel cần PostgreSQL và Redis riêng cho thử nghiệm. Chỉ định
+`TEST_DATABASE_URL` dạng `postgresql+asyncpg://...` và `TEST_REDIS_URL` dạng
+`redis://...` trước khi chạy pytest. Test PostgreSQL tạo schema tạm trong transaction
+và rollback khi kết thúc; test đăng nhập sử dụng Redis để kiểm tra rate limit.
+Nếu thiếu biến cần thiết, các test tương ứng được bỏ qua.

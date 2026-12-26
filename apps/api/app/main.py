@@ -1,12 +1,20 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.database import engine
 from app.core.health import get_database_status, get_redis_status
+from app.modules.auth import router as auth_router
+from app.modules.channel_api import router as channel_router
+from app.modules.channel_service import Conflict, InvalidInput
+from app.modules.channels import ChannelForbidden, ChannelNotFound
 
 
 @asynccontextmanager
@@ -23,11 +31,53 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:4173", "http://127.0.0.1:4173"],
-    allow_credentials=False,
-    allow_methods=["GET", "OPTIONS"],
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+app.include_router(auth_router)
+app.include_router(channel_router)
+
+
+@app.exception_handler(ChannelNotFound)
+async def channel_not_found(_: Request, __: ChannelNotFound) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": "Channel or resource not found"})
+
+
+@app.exception_handler(ChannelForbidden)
+async def channel_forbidden(_: Request, __: ChannelForbidden) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"detail": "Insufficient channel role"})
+
+
+@app.exception_handler(Conflict)
+@app.exception_handler(IntegrityError)
+async def channel_conflict(_: Request, __: Exception) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": "Data conflict"})
+
+
+@app.exception_handler(InvalidInput)
+async def invalid_channel_input(_: Request, exc: InvalidInput) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(ValidationError)
+async def invalid_model(_: Request, exc: ValidationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": exc.errors(include_url=False, include_context=False, include_input=False)
+        },
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+    errors = [
+        {key: error[key] for key in ("type", "loc", "msg") if key in error}
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": errors})
 
 
 @app.get("/health/live")

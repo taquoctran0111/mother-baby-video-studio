@@ -3,7 +3,7 @@
 > Đọc file này ĐẦU TIÊN mỗi task. Cập nhật sau mỗi task/giai đoạn.
 
 ## Giai đoạn hiện tại
-**P0 — Foundation** (hoàn thành; không chuyển sang P1).
+**P1 — Core & Multi-channel** (đang triển khai, chưa hoàn thành).
 
 ## Module đã hoàn thành
 | Hạng mục | Trạng thái |
@@ -16,8 +16,23 @@
 
 Chưa hoàn thành P1 trở đi.
 
+## Tiến độ multi-channel
+- Có migrations, models, CRUD API, validate Pydantic, kiểm tra membership/role và audit
+  thay đổi channel/cấu hình/thành viên.
+- Bootstrap CLI tạo một owner và kênh Mother & Baby Health trên database trống; có
+  đăng nhập, JWT ngắn hạn, refresh token xoay vòng, CSRF và giới hạn đăng nhập bằng Redis.
+  Chưa mở đăng ký công khai hay quản trị user; lựa chọn hiện tại là một user.
+- Web có danh sách, selector, dashboard, tạo/sửa channel và cài đặt brand/content/voice/
+  template/social. URL là nguồn channel hiện tại; đổi channel không dùng lại form cũ.
+- Có thể sao chép cấu hình từ channel được phép đọc, không sao chép members/social.
+  Social account chỉ lưu metadata đăng thủ công, chưa nhận token hoặc kết nối OAuth.
+  Chưa có system video template; template thuộc riêng một channel.
+- Có unit/integration test cho xác thực, role, hai channel và chống tham chiếu chéo.
+  P1 chưa đóng: cần review acceptance criteria, audit đăng nhập/thất bại và sinh contract
+  OpenAPI/shared types tự động theo thiết kế trước khi coi giai đoạn hoàn tất.
+
 ## Module chưa làm
-Toàn bộ: Foundation (P0), Core/Channels (P1), Content (P2), AI backbone/Research/Script (P3), Assets (P4), Video Engine/Render (P5), Publishing thủ công (P6), Cost (P7), Analytics/Publishing tự động (P8), Monetization (P9), Hardening (P10).
+Core/Channels (P1) chưa hoàn thành; các giai đoạn P2–P10 chưa triển khai.
 
 ## Quyết định kiến trúc (chi tiết: ARCHITECTURE.md §3)
 - Monorepo: `apps/{web,api,video-engine}`, `packages/{shared-types,video-contracts,design-tokens}`; JS dùng pnpm workspaces, Python dùng uv.
@@ -65,10 +80,12 @@ Không còn vấn đề chặn P0. Lưu ý theo dõi: chất lượng giọng mi
 - Máy phát triển không có `ffprobe` trong `PATH`, nên chưa thể dùng lệnh ffprobe ngoài Docker để xác nhận codec/kích thước MP4. Remotion đã render MP4 thành công với composition cấu hình 1080×1920 @30fps.
 
 ## Bước tiếp theo
-1. Bạn review bộ tài liệu lần cuối.
-2. Sau khi duyệt: thực hiện **P0 — Foundation** (task nhỏ đầu tiên: khởi tạo monorepo + docker-compose + health endpoint + CI lint/typecheck).
+1. Review và hoàn thiện acceptance criteria còn thiếu của P1, gồm audit đăng nhập và contract.
+2. Sau khi duyệt P1, tiếp tục các module ở P2.
 
 ## Nhật ký
 | Ngày | Thay đổi |
 |---|---|
 | 2026-12-25 | Tạo bộ tài liệu thiết kế ban đầu (chưa có code) |
+| 2026-12-26 | Bắt đầu multi-channel: schema, migration và kiểm thử cô lập ở tầng dữ liệu; chưa hoàn thành API/UI |
+| 2026-12-26 | Thêm auth, bootstrap, channel CRUD, phân quyền, sao chép cấu hình và giao diện multi-channel |
