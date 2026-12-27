@@ -172,11 +172,16 @@ async def test_voice_job_creates_aligned_subtitles_per_scene(
     )
 
     async def synthesize(
-        _provider: object, text: str, voice_id: str, voice_settings: dict[str, object]
+        _provider: object,
+        text: str,
+        voice_id: str,
+        voice_settings: dict[str, object],
+        language: str,
     ) -> VoiceResult:
         assert text == "Mẹ bé"
         assert voice_id == "voice-1"
         assert voice_settings == {"stability": 0.5}
+        assert language == "vi"
         return VoiceResult(
             _wav(),
             "audio/wav",
@@ -207,6 +212,66 @@ async def test_voice_job_creates_aligned_subtitles_per_scene(
     assert track.audio_asset_id == asset.id
     assert track.source == "tts_alignment"
     assert track.cues == [{"startMs": 0, "endMs": 700, "text": "Mẹ bé"}]
+
+
+@pytest.mark.asyncio
+async def test_voice_job_preserves_audio_when_alignment_is_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_provider_config(monkeypatch, tmp_path)
+    scene_id, profile_id = uuid4(), uuid4()
+    job, channel_id, project_id, version_id = _job(
+        "tts",
+        {
+            "sceneId": str(scene_id),
+            "voiceProfileId": str(profile_id),
+            "voiceId": "voice-1",
+            "voiceSettings": {},
+            "voiceGender": "female",
+            "voiceAccent": "northern",
+        },
+    )
+    project = SimpleNamespace(
+        id=project_id, channel_id=channel_id, status="assets", current_script_version_id=version_id
+    )
+    scene = SimpleNamespace(id=scene_id, narration_text="Mẹ")
+    profile = SimpleNamespace(
+        id=profile_id,
+        provider="elevenlabs",
+        language="vi",
+        gender="female",
+        accent="northern",
+        provider_voice_id="voice-1",
+        settings={},
+    )
+
+    async def synthesize(
+        _provider: object,
+        text: str,
+        voice_id: str,
+        voice_settings: dict[str, object],
+        language: str,
+    ) -> VoiceResult:
+        return VoiceResult(
+            _wav(),
+            "audio/wav",
+            1000,
+            CharacterAlignment(["M", "ẹ"], [0.0, 0.6], [0.2, 0.5]),
+            "eleven_flash_v2_5",
+            "req-voice",
+            2,
+        )
+
+    monkeypatch.setattr(asset_tasks.ElevenLabsVoiceProvider, "synthesize", synthesize)
+    session = MemorySession([job, project, scene, profile])
+    result = await _process_asset_job(session, job.id)
+
+    asset = next(row for row in session.added if isinstance(row, Asset))
+    assert result["status"] == job.status == "failed"
+    assert "Audio saved" in job.error_message
+    assert job.output["assetId"] == str(asset.id)
+    assert not any(isinstance(row, SubtitleTrack) for row in session.added)
+    assert LocalStorageProvider(tmp_path).get(asset.storage_key) == _wav()
 
 
 @pytest.mark.asyncio

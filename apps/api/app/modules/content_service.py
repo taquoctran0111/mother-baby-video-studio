@@ -449,7 +449,7 @@ class ContentService:
                     channel_id=self.context.channel_id,
                     script_version_id=version.id,
                     order_no=order_no,
-                    **scene_data.model_dump(),
+                    **scene_data.model_dump(exclude={"claim_ids"}),
                     claim_ids=[str(claim_id) for claim_id in scene_data.claim_ids],
                 )
             )

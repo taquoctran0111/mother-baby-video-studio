@@ -1,6 +1,8 @@
 import base64
 import binascii
 import io
+import logging
+import math
 import re
 import wave
 from dataclasses import dataclass
@@ -9,6 +11,8 @@ from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+
+logger = logging.getLogger(__name__)
 
 
 class ProviderError(Exception):
@@ -51,7 +55,7 @@ class ImageProvider(Protocol):
 
 class VoiceProvider(Protocol):
     async def synthesize(
-        self, text: str, voice_id: str, voice_settings: dict[str, Any]
+        self, text: str, voice_id: str, voice_settings: dict[str, Any], language: str
     ) -> VoiceResult: ...
 
 
@@ -75,6 +79,33 @@ class _AlignmentResponse(BaseModel):
 class _VoiceResponse(BaseModel):
     audio_base64: str
     alignment: _AlignmentResponse
+
+
+def _normalize_elevenlabs_alignment(
+    starts: list[float], ends: list[float], duration_ms: int
+) -> list[float]:
+    if len(starts) < 3 or len(starts) != len(ends) or duration_ms <= 0:
+        return ends
+    invalid_absolute = any(end < start for start, end in zip(starts, ends, strict=True)) or any(
+        later < earlier for earlier, later in zip(ends, ends[1:], strict=False)
+    )
+    if any(not math.isfinite(value) or value < 0 for value in [*starts, *ends]):
+        return ends
+    duration = duration_ms / 1000
+    if not invalid_absolute:
+        if duration < ends[-1] <= duration + 0.002 and max(starts) <= duration:
+            logger.warning("ElevenLabs alignment exceeds audio duration by at most 2 ms")
+            return [min(end, duration) for end in ends]
+        return ends
+    if any(
+        abs(starts[index] + ends[index] - starts[index + 1]) > 0.0011
+        for index in range(len(starts) - 1)
+    ):
+        return ends
+    if starts[-1] + ends[-1] > duration + 0.002:
+        return ends
+    logger.warning("ElevenLabs returned character durations instead of end timestamps")
+    return [min(start + length, duration) for start, length in zip(starts, ends, strict=True)]
 
 
 def _decode(value: str, provider: str) -> bytes:
@@ -167,18 +198,30 @@ class ElevenLabsVoiceProvider:
         self.model = model
 
     async def synthesize(
-        self, text: str, voice_id: str, voice_settings: dict[str, Any]
+        self, text: str, voice_id: str, voice_settings: dict[str, Any], language: str
     ) -> VoiceResult:
         if not text.strip() or len(text) > 5000:
             raise ValueError("Scene narration must contain 1–5000 characters")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", voice_id):
             raise ValueError("Invalid voice ID")
+        language_code = language.lower().split("-", 1)[0]
+        if not re.fullmatch(r"[a-z]{2}", language_code):
+            raise ValueError("Voice language must use an ISO 639-1 language code")
+        if self.model == "eleven_multilingual_v2" and language_code == "vi":
+            raise ValueError("Eleven Multilingual v2 does not support Vietnamese")
+        request_body: dict[str, Any] = {
+            "text": text,
+            "model_id": self.model,
+            "voice_settings": voice_settings,
+        }
+        if self.model != "eleven_multilingual_v2":
+            request_body["language_code"] = language_code
         try:
             response = await self.client.post(
                 f"https://api.elevenlabs.io/v1/text-to-speech/{quote(voice_id)}/with-timestamps",
                 params={"output_format": "wav_24000"},
                 headers={"xi-api-key": self.api_key.get_secret_value()},
-                json={"text": text, "model_id": self.model, "voice_settings": voice_settings},
+                json=request_body,
                 timeout=120,
                 follow_redirects=False,
             )
@@ -218,7 +261,11 @@ class ElevenLabsVoiceProvider:
             alignment=CharacterAlignment(
                 alignment.characters,
                 alignment.character_start_times_seconds,
-                alignment.character_end_times_seconds,
+                _normalize_elevenlabs_alignment(
+                    alignment.character_start_times_seconds,
+                    alignment.character_end_times_seconds,
+                    duration_ms,
+                ),
             ),
             model=self.model,
             request_id=response.headers.get("request-id"),

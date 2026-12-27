@@ -1,5 +1,6 @@
 import os
 from collections.abc import AsyncIterator
+from typing import NoReturn
 from uuid import uuid4
 
 import pytest
@@ -11,7 +12,52 @@ from app.core.config import settings
 from app.core.database import get_session
 from app.core.models import User
 from app.main import app
+from app.modules import channel_api, content_api
 from app.modules.auth import password_hasher
+from app.modules.channels import ChannelNotFound
+
+
+@pytest.mark.asyncio
+async def test_project_routes_do_not_conflict_with_channel_resources() -> None:
+    class FakeService:
+        async def list_projects(self) -> list[object]:
+            return []
+
+        async def list_resources(self, *args: object) -> list[object]:
+            return []
+
+        async def not_found(self, *args: object) -> NoReturn:
+            raise ChannelNotFound
+
+        create_project = not_found
+        project = not_found
+        update_project = not_found
+        delete_project = not_found
+
+    fake = FakeService()
+    app.dependency_overrides[content_api.get_service] = lambda: fake
+    app.dependency_overrides[channel_api.service] = lambda: fake
+    channel_id, project_id = uuid4(), uuid4()
+    base = f"/api/v1/channels/{channel_id}"
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            projects = await client.get(f"{base}/projects")
+            assert projects.status_code == 200
+            assert projects.json() == []
+            assert (
+                await client.post(f"{base}/projects", json={"title": "Title", "topic": "Topic"})
+            ).status_code == 404
+            assert (await client.get(f"{base}/projects/{project_id}")).status_code == 404
+            assert (await client.patch(f"{base}/projects/{project_id}", json={})).status_code == 404
+            assert (await client.delete(f"{base}/projects/{project_id}")).status_code == 404
+            categories = await client.get(f"{base}/categories")
+            assert categories.status_code == 200
+            assert categories.json() == []
+    finally:
+        app.dependency_overrides.pop(content_api.get_service, None)
+        app.dependency_overrides.pop(channel_api.service, None)
 
 
 @pytest.mark.asyncio

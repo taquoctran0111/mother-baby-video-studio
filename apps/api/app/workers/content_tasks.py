@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -19,6 +20,8 @@ from app.providers.content import (
     script_provider,
 )
 from app.workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
 
 
 async def _fail_job(session: AsyncSession, job: AiJob, message: str) -> None:
@@ -175,6 +178,13 @@ async def _process_job(session: AsyncSession, job_id: UUID) -> dict[str, object]
             raise ValueError("AI job disappeared while processing") from exc
         await _fail_job(session, job, str(exc))
         return {"status": "failed", "error": str(exc)}
+    except Exception:
+        logger.exception("Content job %s failed unexpectedly", job_id)
+        await session.rollback()
+        job = await session.get(AiJob, job_id)
+        if job is not None:
+            await _fail_job(session, job, "Unexpected content job error; check worker logs.")
+        raise
     job.status = "succeeded"
     job.finished_at = datetime.now(UTC)
     await session.commit()

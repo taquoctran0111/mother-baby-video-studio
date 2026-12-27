@@ -79,6 +79,7 @@ async def _process_asset_job(session: AsyncSession, job_id: UUID) -> dict[str, o
         return {"status": "failed", "error": "Approved project scene is no longer available"}
 
     is_image = job.type == "image"
+    voice_language: str | None = None
     if is_image:
         if not settings.openai_api_key.get_secret_value():
             await _fail_job(
@@ -152,10 +153,12 @@ async def _process_asset_job(session: AsyncSession, job_id: UUID) -> dict[str, o
         model = settings.elevenlabs_model
         kind = "tts"
         price = settings.elevenlabs_cost_per_1000_chars_usd
+        voice_language = profile.language
         pricing = {
             "configuredModel": model,
             "voiceProfileId": str(profile.id),
             "voiceId": voice_id,
+            "language": voice_language,
             "pricePer1000CharactersUsd": str(price),
         }
 
@@ -206,13 +209,17 @@ async def _process_asset_job(session: AsyncSession, job_id: UUID) -> dict[str, o
                 alignment = None
             else:
                 narration = scene.narration_text
-                if not isinstance(voice_id, str) or not isinstance(voice_settings, dict):
+                if (
+                    not isinstance(voice_id, str)
+                    or not isinstance(voice_settings, dict)
+                    or voice_language is None
+                ):
                     raise ValueError("Voice profile snapshot is invalid")
                 voice_result: VoiceResult = await ElevenLabsVoiceProvider(
                     client,
                     settings.elevenlabs_api_key,
                     settings.elevenlabs_model,
-                ).synthesize(narration, voice_id, voice_settings)
+                ).synthesize(narration, voice_id, voice_settings, voice_language)
                 media_data = voice_result.data
                 mime = voice_result.mime
                 duration_ms = voice_result.duration_ms
@@ -295,13 +302,21 @@ async def _process_asset_job(session: AsyncSession, job_id: UUID) -> dict[str, o
         await session.flush()
         output: dict[str, object] = {"assetId": str(asset.id), "sceneId": str(scene.id)}
         if not is_image and alignment is not None and duration_ms is not None:
-            cues = subtitles_from_alignment(
-                scene.narration_text,
-                alignment.characters,
-                alignment.starts,
-                alignment.ends,
-                duration_ms,
-            )
+            try:
+                cues = subtitles_from_alignment(
+                    scene.narration_text,
+                    alignment.characters,
+                    alignment.starts,
+                    alignment.ends,
+                    duration_ms,
+                )
+            except ValueError as exc:
+                job.output = {**output, "subtitleTrackCreated": False}
+                job.status = "failed"
+                job.error_message = f"Audio saved, but subtitle alignment failed: {exc}"[:2000]
+                job.finished_at = datetime.now(UTC)
+                await session.commit()
+                return {"status": "failed", "error": job.error_message, "output": job.output}
             cue_payload: list[dict[str, int | str]] = [
                 {"startMs": cue.start_ms, "endMs": cue.end_ms, "text": cue.text} for cue in cues
             ]

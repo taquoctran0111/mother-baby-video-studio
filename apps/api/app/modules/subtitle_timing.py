@@ -53,7 +53,7 @@ def subtitles_from_alignment(
             or start < previous_start
             or end < previous_end
             or end < start
-            or end * 1000 > duration_ms
+            or round(end * 1000) > duration_ms
         ):
             raise ValueError("Invalid character alignment timestamps")
         positions.extend([index] * len(part))

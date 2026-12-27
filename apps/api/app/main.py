@@ -40,8 +40,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(auth_router)
-app.include_router(channel_router)
+# Project routes must precede the generic channel resource routes.
 app.include_router(content_router)
+app.include_router(channel_router)
 app.include_router(asset_router)
 app.include_router(video_router)
 

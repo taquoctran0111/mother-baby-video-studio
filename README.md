@@ -13,51 +13,51 @@ MVP development foundation cho nền tảng sản xuất video ngắn đa kênh 
 
 Xem tài liệu thiết kế tại [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
-## Yêu cầu
+## Yêu cầu chạy bằng Docker
 
-- Node.js 24
-- pnpm 12
-- Python 3.11+
 - Docker Desktop
 
-## Khởi chạy
+Node.js 24, pnpm 12 và Python 3.11+ chỉ cần khi phát triển hoặc kiểm tra trực tiếp
+trên máy, không cần để chạy ứng dụng bằng Docker.
 
-PowerShell:
+## Khởi chạy bằng Docker
+
+Trong PowerShell tại thư mục gốc của dự án, build một lần:
+
+```powershell
+.\infrastructure\scripts\build.ps1
+```
+
+Sau đó khởi chạy tất cả dịch vụ ở chế độ nền:
 
 ```powershell
 .\infrastructure\scripts\dev.ps1
 ```
 
-Hoặc Docker Compose thủ công:
+Script chạy PostgreSQL, Redis, API, web, worker AI, worker render và Celery beat;
+tự áp dụng migration trước khi khởi chạy các dịch vụ còn lại. Các lần chạy sau
+không build lại image. Sau khi thay đổi mã nguồn, Dockerfile, dependency hoặc
+`WEB_API_URL`, chạy lại `build.ps1` rồi `dev.ps1`.
 
-```powershell
-Copy-Item .env.example .env
-corepack pnpm install
-docker compose up --build
-```
+Nếu chưa có `.env`, script tạo file từ `.env.example`, sinh `JWT_SECRET` riêng và
+đặt `AUTH_COOKIE_SECURE=false` cho HTTP local. File `.env` có sẵn không bị thay đổi:
+hãy đảm bảo `JWT_SECRET` có ít nhất 32 byte, `AUTH_COOKIE_SECURE=false` khi dùng
+HTTP local, `CORS_ORIGINS` chứa origin của web và `WEB_API_URL` là địa chỉ API mà
+trình duyệt truy cập. Khi dùng HTTPS phải đặt `AUTH_COOKIE_SECURE=true`. Không đưa
+secret hoặc API key thật vào Git.
 
 ### Khởi tạo multi-channel lần đầu
 
-1. Trong `.env`, đặt `JWT_SECRET` thành giá trị ngẫu nhiên riêng, ít nhất 32 byte
-   (có thể tạo bằng `python -c "import secrets; print(secrets.token_urlsafe(48))"`).
-   Không đưa giá trị thật vào Git. Với HTTP local, đặt `AUTH_COOKIE_SECURE=false`;
-   khi dùng HTTPS phải đặt `true`. `CORS_ORIGINS` phải chứa đúng origin của web,
-   và `WEB_API_URL` là địa chỉ API mà trình duyệt truy cập.
-2. Sau khi các container đã chạy, áp dụng migration:
+Sau khi build, tạo owner và kênh **Mother & Baby Health** đúng một lần trên
+database trống:
 
-   ```powershell
-   docker compose exec api alembic -c apps/api/alembic.ini upgrade head
-   ```
+```powershell
+.\infrastructure\scripts\dev.ps1 -Bootstrap
+```
 
-3. Tạo owner và kênh **Mother & Baby Health** đúng một lần trên database trống:
-
-   ```powershell
-   docker compose exec api python -m app.bootstrap --email owner@example.com --name "Owner"
-   ```
-
-   Lệnh yêu cầu nhập mật khẩu tương tác (tối thiểu 12 ký tự). Không có đăng ký
-   công khai hoặc màn hình tạo thêm user trong giai đoạn này. Đăng nhập tại web
-   bằng tài khoản vừa tạo. Không chạy bootstrap trên database đã có user hoặc channel.
+Script yêu cầu email, tên và mật khẩu tương tác (tối thiểu 12 ký tự). Không có
+đăng ký công khai hoặc màn hình tạo thêm user trong giai đoạn này. Đăng nhập tại
+web bằng tài khoản vừa tạo. Không chạy bootstrap trên database đã có user hoặc channel.
 
 Channel mới có thể dùng cấu hình mặc định hoặc sao chép thương hiệu, settings,
 categories, voice profiles và video templates từ kênh mà người tạo được phép xem.
@@ -73,7 +73,18 @@ không nhận token. Không đưa API key, mật khẩu hoặc token vào các t
 - PostgreSQL: localhost:5432
 - Redis: localhost:6379
 
-Để dừng:
+Các cổng có thể khác nếu thay đổi `.env` hoặc dùng `docker-compose.override.yml`.
+Compose mặc định công bố các cổng trên mọi network interface; giới hạn truy cập
+bằng firewall hoặc cấu hình bind vào localhost nếu máy có kết nối mạng khác.
+
+Để xem trạng thái hoặc log:
+
+```powershell
+docker compose ps
+docker compose logs -f
+```
+
+Để dừng (không xóa database hoặc `storage`):
 
 ```powershell
 .\infrastructure\scripts\dev.ps1 -Down
