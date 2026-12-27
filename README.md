@@ -48,8 +48,22 @@ secret hoặc API key thật vào Git.
 
 ### Khởi tạo multi-channel lần đầu
 
-Sau khi build, tạo owner và kênh **Mother & Baby Health** đúng một lần trên
-database trống:
+Sau khi build và khởi chạy ứng dụng, seed owner `owner@gmail.com` và cấu hình kênh
+**Mother & Baby Health** trên database chưa có user hoặc channel:
+
+```powershell
+.\infrastructure\scripts\seed-mother-baby.ps1
+```
+
+Nhập và xác nhận mật khẩu được cung cấp riêng (tối thiểu 12 ký tự); mật khẩu không
+được lưu trong script. Seed chạy trong một transaction và từ chối database đã có user
+hoặc channel, không ghi đè hay đặt lại mật khẩu. Không chạy `-Bootstrap` trước khi seed.
+Các quy tắc nội dung được lưu trong settings làm hướng dẫn, không phải tất cả đều
+được hệ thống tự động thực thi; vẫn cần người kiểm duyệt. Yêu cầu giọng nữ miền Bắc
+được ghi trong settings; để tạo audio cần tự cấu hình voice profile ElevenLabs với
+voice ID thật, API key và đơn giá theo Asset/Voice Studio.
+
+Hoặc dùng bootstrap tối giản, tạo owner và channel mặc định trên database trống:
 
 ```powershell
 .\infrastructure\scripts\dev.ps1 -Bootstrap

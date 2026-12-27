@@ -27,6 +27,8 @@ P1 còn các hạng mục audit/contract được ghi bên dưới; P2 project/i
 - Bootstrap CLI tạo một owner và kênh Mother & Baby Health trên database trống; có
   đăng nhập, JWT ngắn hạn, refresh token xoay vòng, CSRF và giới hạn đăng nhập bằng Redis.
   Chưa mở đăng ký công khai hay quản trị user; lựa chọn hiện tại là một user.
+- Script seed riêng tạo owner và cấu hình channel thử nghiệm qua ChannelService, chỉ trên
+  database trống; yêu cầu cấu hình voice profile ElevenLabs thật trước khi tạo audio.
 - Web có danh sách, selector, dashboard, tạo/sửa channel và cài đặt brand/content/voice/
   template/social. URL là nguồn channel hiện tại; đổi channel không dùng lại form cũ.
 - Có thể sao chép cấu hình từ channel được phép đọc, không sao chép members/social.
