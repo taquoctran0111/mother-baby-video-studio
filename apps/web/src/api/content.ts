@@ -97,6 +97,9 @@ export async function generateScript(channelId: string, projectId: string): Prom
 export async function getJob(channelId: string, projectId: string, jobId: string): Promise<AiJob> {
   return (await apiClient.get<AiJob>(`${base(channelId, projectId)}/jobs/${jobId}`)).data
 }
+export async function listJobs(channelId: string, projectId: string): Promise<AiJob[]> {
+  return (await apiClient.get<AiJob[]>(`${base(channelId, projectId)}/jobs`)).data
+}
 export async function listSources(channelId: string, projectId: string): Promise<Source[]> {
   return (await apiClient.get<Source[]>(`${base(channelId, projectId)}/sources`)).data
 }
@@ -128,8 +131,9 @@ export async function saveVersion(
 }
 export async function decideVersion(
   channelId: string, projectId: string, versionId: string, action: 'submit' | 'approve' | 'reject',
+  comment = '',
 ): Promise<ScriptVersion> {
-  const body = action === 'submit' ? undefined : { comment: '' }
+  const body = action === 'submit' ? undefined : { comment }
   return (await apiClient.post<ScriptVersion>(
     `${base(channelId, projectId)}/script-versions/${versionId}/${action}`, body,
   )).data
