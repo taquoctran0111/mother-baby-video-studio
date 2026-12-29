@@ -5,6 +5,7 @@ import type { Category, SocialAccount, VideoTemplate, VoiceProfile } from '@moth
 import { deleteResource, listResources, saveResource, type ResourceKind } from '../api/channels'
 import { errorMessage } from '../api/errors'
 import { parseJsonObject } from '../api/json'
+import SettingsNav from '../components/SettingsNav.vue'
 
 const props = defineProps<{ kind: ResourceKind, embedded?: boolean }>()
 const id = String(useRoute().params.channelId)
@@ -15,6 +16,7 @@ const loadFailed = ref(false)
 const saving = ref(false)
 const error = ref('')
 const editing = ref('')
+const formOpen = ref(false)
 const form = reactive({
   name: '', slug: '', description: '', parentId: '', isActive: true,
   provider: '', providerVoiceId: '', language: 'vi', isDefault: false,
@@ -29,12 +31,19 @@ const titles: Record<ResourceKind, string> = {
 
 function reset(): void {
   editing.value = ''
+  formOpen.value = false
+  error.value = ''
   Object.assign(form, {
     name: '', slug: '', description: '', parentId: '', isActive: true,
     provider: '', providerVoiceId: '', language: 'vi', isDefault: false,
     gender: 'unspecified', accent: 'unspecified',
     platform: 'youtube', handle: '', externalId: '', engineTemplateKey: '', version: '1', json: '{}',
   })
+}
+
+function startNew(): void {
+  reset()
+  formOpen.value = true
 }
 
 async function load(): Promise<void> {
@@ -74,6 +83,7 @@ function edit(item: Item): void {
       isActive: item.isActive, json: JSON.stringify(item.defaultSpec, null, 2),
     })
   }
+  formOpen.value = true
 }
 
 async function save(): Promise<void> {
@@ -127,30 +137,56 @@ onMounted(load)
 
 <template>
   <section :class="embedded ? 'resource-section' : 'page'">
-    <p
+    <div
       v-if="!embedded"
-      class="eyebrow"
+      class="settings-heading"
     >
-      Cài đặt kênh
-    </p>
-    <h2 v-if="embedded">
-      {{ titles[kind] }}
-    </h2>
-    <h1 v-else>
-      {{ titles[kind] }}
-    </h1>
-    <p v-if="kind === 'social-accounts'">
-      Chỉ lưu thông tin tài khoản; chưa kết nối hoặc tự động đăng bài.
-    </p>
+      <p class="eyebrow">
+        Mother &amp; Baby Health / Settings
+      </p>
+      <h1>Channel Settings</h1>
+    </div>
+    <SettingsNav v-if="!embedded" />
+    <div
+      v-if="!embedded"
+      class="resource-page-title"
+    >
+      <h2>{{ titles[kind] }}</h2>
+      <p v-if="kind === 'social-accounts'">
+        Chỉ lưu metadata định danh tài khoản; chưa hỗ trợ OAuth hoặc tự động đăng tải.
+      </p>
+      <p v-else-if="kind === 'voice-profiles'">
+        Chỉ Voice Profile Active và đủ Provider + Voice ID mới xuất hiện trong Asset &amp; Voice Studio.
+      </p>
+      <p v-else-if="kind === 'templates'">
+        Quản lý metadata cấu hình mẫu video; thực hiện dựng và xuất MP4 tại Video Studio.
+      </p>
+      <p v-else>
+        Phân loại chủ đề cho các dự án trong kênh.
+      </p>
+    </div>
     <p
-      v-if="error"
+      v-if="error && !formOpen"
       role="alert"
       class="error"
     >
       {{ error }}
     </p>
-    <div class="resource-layout">
-      <div class="card">
+    <section class="card resource-list-panel">
+      <header class="resource-table-heading">
+        <div>
+          <h2>{{ titles[kind] }}</h2>
+          <p>{{ items.length }} mục đã khai báo</p>
+        </div>
+        <button
+          type="button"
+          :disabled="loading || loadFailed"
+          @click="startNew"
+        >
+          + {{ kind === 'voice-profiles' ? 'Thêm Voice Profile' : kind === 'social-accounts' ? 'Khai báo tài khoản' : kind === 'templates' ? 'Thêm Video Template' : 'Thêm danh mục' }}
+        </button>
+      </header>
+      <div class="resource-table">
         <p v-if="loading">
           Đang tải…
         </p>
@@ -188,11 +224,34 @@ onMounted(load)
           </li>
         </ul>
       </div>
+    </section>
+    <div
+      v-if="formOpen"
+      class="modal-backdrop"
+      @click.self="reset"
+    >
       <form
-        class="card form"
+        class="card form resource-modal"
         @submit.prevent="save"
       >
-        <h2>{{ editing ? 'Chỉnh sửa' : 'Thêm mới' }}</h2>
+        <header class="section-heading">
+          <h2>{{ editing ? 'Chỉnh sửa' : 'Thêm mới' }} {{ titles[kind] }}</h2>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="Đóng"
+            @click="reset"
+          >
+            ×
+          </button>
+        </header>
+        <p
+          v-if="error"
+          role="alert"
+          class="error"
+        >
+          {{ error }}
+        </p>
         <label v-if="kind !== 'social-accounts'">Tên <input
           v-model="form.name"
           required
@@ -287,17 +346,16 @@ onMounted(load)
             type="checkbox"
           > Đang hoạt động</label>
         </template>
-        <div class="actions">
-          <button :disabled="saving || loading || loadFailed">
-            {{ saving ? 'Đang lưu…' : 'Lưu' }}
-          </button>
+        <div class="modal-actions">
           <button
-            v-if="editing"
             type="button"
             class="secondary"
             @click="reset"
           >
-            Hủy sửa
+            Hủy
+          </button>
+          <button :disabled="saving || loading || loadFailed">
+            {{ saving ? 'Đang lưu…' : 'Lưu' }}
           </button>
         </div>
       </form>

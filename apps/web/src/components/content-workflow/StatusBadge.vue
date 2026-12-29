@@ -4,31 +4,33 @@ import { computed } from 'vue'
 const props = defineProps<{
   kind: 'project' | 'claim' | 'version' | 'job' | 'risk' | 'source'
   status: string
+  prefix?: string
+  suffix?: string
 }>()
 
 const labels: Record<string, string> = {
-  idea: 'Ý tưởng',
-  research: 'Nghiên cứu',
-  script_draft: 'Bản nháp',
-  in_review: 'Chờ duyệt',
-  approved: 'Đã duyệt',
+  idea: 'Idea',
+  research: 'Research',
+  script_draft: 'Script Draft',
+  in_review: 'Pending Approval',
+  approved: 'Approved',
   assets: 'Assets',
-  archived: 'Đã lưu trữ',
-  needs_review: 'Chờ xác nhận',
-  supported: 'Đã xác nhận',
-  unsupported: 'Không hỗ trợ',
-  draft: 'Bản nháp',
-  rejected: 'Bị từ chối',
-  queued: 'Đang chờ',
-  running: 'Đang xử lý',
-  succeeded: 'Hoàn tất',
-  failed: 'Thất bại',
-  cancelled: 'Đã hủy',
-  low: 'Rủi ro thấp',
-  medium: 'Rủi ro trung bình',
-  high: 'Rủi ro cao',
-  trusted: 'Đáng tin cậy',
-  untrusted: 'Chưa xác minh',
+  archived: 'Archived',
+  needs_review: 'Pending',
+  supported: 'Verified',
+  unsupported: 'Unsupported',
+  draft: 'Draft',
+  rejected: 'Rejected',
+  queued: 'Queued',
+  running: 'Running',
+  succeeded: 'Completed',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  low: 'Risk: Low',
+  medium: 'Risk: Medium',
+  high: 'Risk: High',
+  trusted: 'High',
+  untrusted: 'Unverified',
 }
 
 const tone = computed(() => {
@@ -58,15 +60,15 @@ const tone = computed(() => {
     class="status-badge"
     :class="`tone-${tone}`"
   >
-    {{ labels[status] ?? status }}
+    {{ prefix }}{{ labels[status] ?? status }}{{ suffix }}
   </span>
 </template>
 
 <style scoped>
-.status-badge { display: inline-flex; align-items: center; min-height: 24px; padding: 3px 9px; border-radius: 999px; font-size: .74rem; font-weight: 700; line-height: 1.25; white-space: nowrap; }
-.tone-info { color: #3949ab; background: #eef2ff; }
-.tone-success { color: #13734d; background: #e8f7ef; }
-.tone-warning { color: #935d05; background: #fff5dc; }
-.tone-danger { color: #a32626; background: #fff0ef; }
-.tone-neutral { color: #5d687a; background: #eff2f6; }
+.status-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: .2px; line-height: 14px; white-space: nowrap; }
+.tone-info { color: #3730a3; background: #eef2ff; }
+.tone-success { color: #14532d; background: #dcfce7; }
+.tone-warning { color: #78350f; background: #fef3c7; }
+.tone-danger { color: #991b1b; background: #fee2e2; }
+.tone-neutral { color: #475569; background: #f1f5f9; }
 </style>

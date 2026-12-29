@@ -5,6 +5,7 @@ import type { BrandProfile } from '@mother-baby/shared-types'
 import { getBrand, putBrand } from '../api/channels'
 import { errorMessage } from '../api/errors'
 import { parseJsonObject } from '../api/json'
+import SettingsNav from '../components/SettingsNav.vue'
 
 const id = String(useRoute().params.channelId)
 const form = reactive<BrandProfile>({ colors: {}, fonts: {}, tone: '', audience: '', disclaimerText: '' })
@@ -55,9 +56,13 @@ async function save(): Promise<void> {
 
 <template>
   <section class="page narrow">
-    <p class="eyebrow">
-      Cài đặt kênh
-    </p><h1>Hồ sơ thương hiệu</h1>
+    <div class="settings-heading">
+      <p class="eyebrow">
+        Mother &amp; Baby Health / Settings
+      </p>
+      <h1>Channel Settings</h1>
+    </div>
+    <SettingsNav />
     <p v-if="loading">
       Đang tải…
     </p>
@@ -70,9 +75,15 @@ async function save(): Promise<void> {
     </p>
     <form
       v-else
-      class="card form"
+      class="card form settings-panel"
       @submit.prevent="save"
     >
+      <div class="section-heading">
+        <div><h2>Nhận diện &amp; Giọng điệu thương hiệu</h2><p>Thông tin này được truyền vào prompt tạo kịch bản và template video của kênh.</p></div>
+        <button :disabled="saving">
+          {{ saving ? 'Đang lưu…' : 'Lưu Brand Settings' }}
+        </button>
+      </div>
       <p
         v-if="error"
         role="alert"
@@ -87,31 +98,30 @@ async function save(): Promise<void> {
       >
         Đã lưu hồ sơ.
       </p>
-      <label>Giọng điệu <textarea
+      <label>Brand Tone <textarea
         v-model="form.tone"
-        rows="3"
+        rows="2"
       /></label>
-      <label>Đối tượng <textarea
+      <label>Target Audience <textarea
         v-model="form.audience"
-        rows="3"
+        rows="2"
       /></label>
-      <label>Thông tin miễn trừ <textarea
+      <label>Disclaimer Content <textarea
         v-model="form.disclaimerText"
-        rows="4"
+        rows="2"
       /></label>
-      <label>Màu thương hiệu (JSON) <textarea
-        v-model="colors"
-        rows="4"
-        spellcheck="false"
-      /></label>
-      <label>Phông chữ (JSON) <textarea
-        v-model="fonts"
-        rows="4"
-        spellcheck="false"
-      /></label>
-      <button :disabled="saving">
-        {{ saving ? 'Đang lưu…' : 'Lưu thay đổi' }}
-      </button>
+      <div class="form-grid">
+        <label>Brand Colors (JSON) <textarea
+          v-model="colors"
+          rows="4"
+          spellcheck="false"
+        /></label>
+        <label>Typography (JSON) <textarea
+          v-model="fonts"
+          rows="4"
+          spellcheck="false"
+        /></label>
+      </div>
     </form>
   </section>
 </template>

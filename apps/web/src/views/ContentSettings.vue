@@ -5,6 +5,7 @@ import { getSettings, putSettings } from '../api/channels'
 import { errorMessage } from '../api/errors'
 import { parseJsonObject } from '../api/json'
 import ResourceSettings from './ResourceSettings.vue'
+import SettingsNav from '../components/SettingsNav.vue'
 
 const id = String(useRoute().params.channelId)
 const content = ref('{}')
@@ -52,9 +53,13 @@ async function save(): Promise<void> {
 
 <template>
   <section class="page">
-    <p class="eyebrow">
-      Cài đặt kênh
-    </p><h1>Nội dung</h1>
+    <div class="settings-heading">
+      <p class="eyebrow">
+        Mother &amp; Baby Health / Settings
+      </p>
+      <h1>Channel Settings</h1>
+    </div>
+    <SettingsNav />
     <p v-if="loading">
       Đang tải cấu hình…
     </p>
@@ -67,9 +72,15 @@ async function save(): Promise<void> {
     </p>
     <form
       v-else
-      class="card form"
+      class="card form settings-panel"
       @submit.prevent="save"
     >
+      <div class="section-heading">
+        <div><h2>Cấu hình quy trình (JSON)</h2><p>4 nhóm tham số cho Content, Video, Publishing và AI. Không lưu khóa API hoặc token tại đây.</p></div>
+        <button :disabled="saving">
+          {{ saving ? 'Đang lưu…' : 'Lưu JSON Config' }}
+        </button>
+      </div>
       <p
         v-if="error"
         role="alert"
@@ -84,9 +95,8 @@ async function save(): Promise<void> {
       >
         Đã lưu cấu hình.
       </p>
-      <p>Chỉnh sửa các object JSON. Không lưu khóa API hoặc token tại đây.</p>
-      <div class="form-grid">
-        <label>Nội dung <textarea
+      <div class="settings-json-groups">
+        <label>Content <textarea
           v-model="content"
           rows="5"
           spellcheck="false"
@@ -96,7 +106,7 @@ async function save(): Promise<void> {
           rows="5"
           spellcheck="false"
         /></label>
-        <label>Xuất bản <textarea
+        <label>Publishing <textarea
           v-model="publishing"
           rows="5"
           spellcheck="false"
@@ -107,9 +117,6 @@ async function save(): Promise<void> {
           spellcheck="false"
         /></label>
       </div>
-      <button :disabled="saving">
-        {{ saving ? 'Đang lưu…' : 'Lưu cấu hình' }}
-      </button>
     </form>
     <ResourceSettings
       kind="categories"

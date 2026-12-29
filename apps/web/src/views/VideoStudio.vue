@@ -213,12 +213,29 @@ async function showVideo(job: RenderJob): Promise<void> {
 </script>
 
 <template>
-  <section class="page">
-    <p class="eyebrow">
-      Video Rendering Engine
-    </p>
-    <h1>Video Studio</h1>
-    <p>Xem trước dữ liệu đã duyệt, render MP4 và duyệt thành phẩm.</p>
+  <section class="page video-studio">
+    <header class="page-heading video-studio-heading">
+      <div>
+        <p class="eyebrow">
+          Content Studio / Video Studio
+        </p>
+        <h1>Video Studio</h1>
+        <p>Xem trước dữ liệu đã duyệt, render MP4 và duyệt thành phẩm.</p>
+      </div>
+      <label class="asset-project-select">Dự án
+        <select
+          v-model="projectId"
+          :disabled="loading || !projects.length"
+        >
+          <option value="">Chọn dự án</option>
+          <option
+            v-for="project in projects"
+            :key="project.id"
+            :value="project.id"
+          >{{ project.title }}</option>
+        </select>
+      </label>
+    </header>
     <p
       v-if="error"
       class="error"
@@ -240,16 +257,6 @@ async function showVideo(job: RenderJob): Promise<void> {
     >
       {{ notice }}
     </p>
-    <label class="asset-project-select">Dự án
-      <select v-model="projectId">
-        <option value="">Chọn dự án</option>
-        <option
-          v-for="project in projects"
-          :key="project.id"
-          :value="project.id"
-        >{{ project.title }}</option>
-      </select>
-    </label>
     <p
       v-if="!projects.length"
       class="empty"
@@ -257,16 +264,37 @@ async function showVideo(job: RenderJob): Promise<void> {
       Chưa có dự án ở giai đoạn asset.
     </p>
     <template v-if="projectId">
-      <p v-if="status">
-        Trạng thái video: {{ statusLabels[status.state] }}<span v-if="status.publishable"> · đủ điều kiện bàn giao</span>
-      </p>
-      <div class="actions video-actions">
+      <section
+        v-if="status"
+        class="card video-readiness"
+      >
+        <div>
+          <p class="eyebrow">
+            Render Status
+          </p>
+          <strong>{{ statusLabels[status.state] }}</strong>
+        </div>
+        <span
+          class="badge"
+          :class="status.publishable ? 'badge-success' : 'badge-warning'"
+        >
+          {{ status.publishable ? 'Đủ điều kiện' : 'Chưa đủ điều kiện' }}
+        </span>
+      </section>
+      <div class="actions video-actions video-toolbar">
         <button
           class="secondary"
           :disabled="loading || !!busy"
           @click="preview"
         >
           {{ loading ? 'Đang tải…' : 'Xem trước' }}
+        </button>
+        <button
+          class="secondary"
+          :disabled="!!busy"
+          @click="loadJobs()"
+        >
+          Làm mới trạng thái
         </button>
         <button
           :disabled="!!busy || jobs.some(active)"

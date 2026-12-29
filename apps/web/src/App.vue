@@ -14,6 +14,9 @@ const password = ref('')
 const busy = ref(false)
 const error = ref('')
 const activeChannel = computed(() => typeof route.params.channelId === 'string' ? route.params.channelId : '')
+const selectedChannel = computed(() => channels.channels.find((channel) => channel.id === activeChannel.value))
+const isSettingsPage = computed(() => ['/brand', '/content', '/voice', '/templates', '/platforms']
+  .some((suffix) => route.path.endsWith(suffix)))
 
 onMounted(async () => {
   await auth.initialize()
@@ -73,38 +76,58 @@ onUnmounted(() => window.removeEventListener('session-expired', sessionExpired))
     v-else-if="!auth.user"
     class="login-shell"
   >
-    <form
-      class="card login form"
-      @submit.prevent="signIn"
-    >
-      <p class="eyebrow">
-        Video Studio
-      </p>
-      <h1>Đăng nhập</h1>
-      <p>Truy cập không gian quản lý kênh của bạn.</p>
-      <p
-        v-if="error || auth.initializationError"
-        class="error"
-        role="alert"
+    <div class="login-frame">
+      <header class="login-brand">
+        <RouterLink
+          class="brand-lockup"
+          to="/channels"
+        >
+          <span
+            class="brand-mark"
+            aria-hidden="true"
+          >✦</span>
+          <span>Content Studio</span>
+        </RouterLink>
+        <span class="login-edition">Multi-Channel SaaS</span>
+      </header>
+      <form
+        class="card login form"
+        @submit.prevent="signIn"
       >
-        {{ error || auth.initializationError }}
+        <p class="eyebrow">
+          Chào mừng trở lại
+        </p>
+        <h1>Đăng nhập</h1>
+        <p>Đăng nhập vào hệ thống quản lý nội dung và quy trình sản xuất video AI.</p>
+        <p
+          v-if="error || auth.initializationError"
+          class="error"
+          role="alert"
+        >
+          {{ error || auth.initializationError }}
+        </p>
+        <label>Email <input
+          v-model="email"
+          type="email"
+          required
+          autocomplete="username"
+          placeholder="name@example.com"
+        ></label>
+        <label>Mật khẩu <input
+          v-model="password"
+          type="password"
+          required
+          autocomplete="current-password"
+          placeholder="Nhập mật khẩu"
+        ></label>
+        <button :disabled="busy">
+          {{ busy ? 'Đang đăng nhập…' : 'Đăng nhập' }}
+        </button>
+      </form>
+      <p class="login-support">
+        Chỉ hỗ trợ tài khoản nội bộ được cấp quyền.
       </p>
-      <label>Email <input
-        v-model="email"
-        type="email"
-        required
-        autocomplete="username"
-      ></label>
-      <label>Mật khẩu <input
-        v-model="password"
-        type="password"
-        required
-        autocomplete="current-password"
-      ></label>
-      <button :disabled="busy">
-        {{ busy ? 'Đang đăng nhập…' : 'Đăng nhập' }}
-      </button>
-    </form>
+    </div>
   </main>
   <div
     v-else
@@ -112,10 +135,26 @@ onUnmounted(() => window.removeEventListener('session-expired', sessionExpired))
   >
     <header class="topbar">
       <RouterLink
-        class="logo"
+        class="brand-lockup"
         to="/channels"
-      >Video Studio <span>Workspace</span></RouterLink>
-      <label class="selector">Kênh
+        aria-label="Content Studio - danh sách kênh"
+      >
+        <span
+          class="brand-mark"
+          aria-hidden="true"
+        >✦</span>
+        <span class="brand-name">Content Studio</span>
+      </RouterLink>
+      <span
+        v-if="activeChannel"
+        class="header-divider"
+        aria-hidden="true"
+      >/</span>
+      <label
+        v-if="activeChannel"
+        class="selector"
+      >
+        <span class="visually-hidden">Chọn kênh nội dung</span>
         <select
           :value="activeChannel"
           :disabled="channels.loading"
@@ -132,8 +171,22 @@ onUnmounted(() => window.removeEventListener('session-expired', sessionExpired))
           >{{ channel.name }}</option>
         </select>
       </label>
+      <RouterLink
+        v-else
+        class="header-context"
+        to="/channels"
+      >Channels</RouterLink>
       <div class="top-actions">
-        <span>{{ auth.user.displayName }}</span>
+        <div class="user-profile">
+          <span
+            class="user-avatar"
+            aria-hidden="true"
+          >{{ auth.user.displayName.slice(0, 2).toUpperCase() }}</span>
+          <span class="user-details">
+            <strong>{{ auth.user.displayName }}</strong>
+            <small>{{ selectedChannel?.role ?? 'Workspace' }}</small>
+          </span>
+        </div>
         <button
           class="secondary small"
           @click="signOut"
@@ -142,32 +195,64 @@ onUnmounted(() => window.removeEventListener('session-expired', sessionExpired))
         </button>
       </div>
     </header>
-    <div class="layout">
+    <div
+      class="layout"
+      :class="{ 'layout-with-sidebar': activeChannel }"
+    >
       <nav
+        v-if="activeChannel"
         class="sidebar"
-        aria-label="Điều hướng"
+        aria-label="Điều hướng chính"
       >
-        <RouterLink to="/channels">Tất cả kênh</RouterLink>
-        <template v-if="activeChannel">
-          <span class="nav-title">Kênh hiện tại</span>
-          <RouterLink :to="`/c/${activeChannel}`">Tổng quan</RouterLink>
-          <RouterLink :to="`/c/${activeChannel}/content-studio`">Content Studio</RouterLink>
-          <RouterLink :to="`/c/${activeChannel}/assets`">Assets & Voice</RouterLink>
-          <RouterLink :to="`/c/${activeChannel}/video`">Video Studio</RouterLink>
-          <RouterLink :to="`/c/${activeChannel}/brand`">Thương hiệu</RouterLink>
-          <RouterLink :to="`/c/${activeChannel}/content`">Nội dung</RouterLink>
-          <RouterLink :to="`/c/${activeChannel}/voice`">Giọng đọc</RouterLink>
-          <RouterLink :to="`/c/${activeChannel}/templates`">Mẫu video</RouterLink>
-          <RouterLink :to="`/c/${activeChannel}/platforms`">Nền tảng</RouterLink>
-        </template>
+        <div class="sidebar-links">
+          <RouterLink
+            :to="`/c/${activeChannel}`"
+            exact-active-class="nav-active"
+          >
+            <span
+              class="nav-icon"
+              aria-hidden="true"
+            >▦</span>Dashboard
+          </RouterLink>
+          <RouterLink :to="`/c/${activeChannel}/content-studio`">
+            <span
+              class="nav-icon"
+              aria-hidden="true"
+            >⌘</span>Content Workflow
+          </RouterLink>
+          <RouterLink :to="`/c/${activeChannel}/assets`">
+            <span
+              class="nav-icon"
+              aria-hidden="true"
+            >▧</span>Asset &amp; Voice
+          </RouterLink>
+          <RouterLink :to="`/c/${activeChannel}/video`">
+            <span
+              class="nav-icon"
+              aria-hidden="true"
+            >▣</span>Video Studio
+          </RouterLink>
+        </div>
+        <div class="sidebar-footer">
+          <RouterLink
+            :to="`/c/${activeChannel}/brand`"
+            :class="{ 'nav-active': isSettingsPage }"
+          >
+            <span
+              class="nav-icon"
+              aria-hidden="true"
+            >⚙</span>Settings
+          </RouterLink>
+        </div>
       </nav>
       <main class="content">
         <p
           v-if="channels.error"
           role="alert"
-          class="error"
+          class="error channel-load-error"
         >
-          {{ channels.error }} <button
+          {{ channels.error }}
+          <button
             class="small secondary"
             @click="channels.load"
           >

@@ -6,11 +6,11 @@ const props = defineProps<{ status: ProjectStatus }>()
 const emit = defineEmits<{ select: [tab: 'idea' | 'sources' | 'claims' | 'script'] }>()
 
 const stages = [
-  { title: 'Ý tưởng', tab: 'idea' },
-  { title: 'Nghiên cứu', tab: 'sources' },
-  { title: 'Kịch bản', tab: 'script' },
-  { title: 'Chờ duyệt', tab: 'script' },
-  { title: 'Đã duyệt', tab: 'script' },
+  { title: 'Idea', tab: 'idea' },
+  { title: 'Research', tab: 'sources' },
+  { title: 'Script Draft', tab: 'script' },
+  { title: 'Pending Approval', tab: 'script' },
+  { title: 'Approved', tab: 'script' },
   { title: 'Assets', tab: 'script' },
 ] as const
 
@@ -52,20 +52,30 @@ function openStage(tab: typeof stages[number]['tab'], stageIndex: number): void 
       :aria-current="index === currentStage ? 'step' : undefined"
       @click="openStage(stage.tab, index)"
     >
-      <span class="step-marker">{{ index < currentStage ? '✓' : index + 1 }}</span>
-      <span>{{ stage.title }}</span>
+      <span class="step-marker"><span
+        v-if="index < currentStage"
+        class="material-symbols-outlined"
+        aria-hidden="true"
+      >check</span><template v-else>{{ index + 1 }}</template></span>
+      <span class="step-title">{{ index + 1 }}. {{ stage.title }}</span>
     </button>
   </nav>
 </template>
 
 <style scoped>
-.workflow-stepper { display: flex; align-items: stretch; gap: 8px; overflow-x: auto; padding: 4px 1px 10px; }
-.workflow-step { display: inline-flex; align-items: center; gap: 8px; flex: 1 0 max-content; min-height: 40px; padding: 7px 10px; color: #667085; background: transparent; border: 1px solid transparent; border-radius: 9px; font-size: .78rem; white-space: nowrap; }
-.step-marker { display: grid; place-items: center; width: 23px; height: 23px; flex: 0 0 23px; border-radius: 50%; color: #667085; background: #edf0f5; font-size: .7rem; font-weight: 750; }
-.workflow-step.complete .step-marker { color: #13734d; background: #e8f7ef; }
-.workflow-step.current { color: #3347a8; border-color: #d8e0ff; background: #f3f5ff; }
-.workflow-step.current .step-marker { color: white; background: #465bd0; }
-.workflow-step.locked { opacity: .6; cursor: not-allowed; }
-.archived-notice { align-self: center; padding: 8px 10px; color: #667085; font-size: .8rem; white-space: nowrap; }
-@media (max-width: 760px) { .workflow-stepper { margin-right: -16px; padding-right: 16px; } }
+.workflow-stepper { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-bottom: 12px; }
+.workflow-step { justify-content: flex-start; gap: 4px; min-height: 0; min-width: 0; padding: 8px; color: #475569; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 12px; font-weight: 600; letter-spacing: .2px; line-height: 14px; }
+.workflow-step:hover:not(:disabled) { color: #475569; background: #f8fafc; }
+.step-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-marker { display: grid; place-items: center; width: 20px; height: 20px; flex: 0 0 20px; border-radius: 50%; color: #475569; background: #e2e8f0; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; font-weight: 500; }
+.step-marker .material-symbols-outlined { font-size: 14px; }
+.workflow-step.complete { color: #14532d; background: rgb(220 252 231 / 60%); border-color: rgb(21 128 61 / 20%); }
+.workflow-step.complete:hover:not(:disabled) { color: #14532d; background: rgb(220 252 231 / 60%); }
+.workflow-step.complete .step-marker { color: #fff; background: #15803d; }
+.workflow-step.current { color: #3730a3; border-color: rgb(79 70 229 / 40%); background: #eef2ff; }
+.workflow-step.current:hover:not(:disabled) { color: #3730a3; background: #eef2ff; }
+.workflow-step.current .step-marker { color: white; background: #4f46e5; }
+.workflow-step:disabled { cursor: default; opacity: 1; }
+.archived-notice { grid-column: 1 / -1; padding: 4px 0; color: #475569; font-size: 12px; }
+@media (max-width: 900px) { .workflow-stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>

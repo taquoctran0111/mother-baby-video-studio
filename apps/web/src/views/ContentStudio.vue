@@ -37,6 +37,7 @@ const claimSearch = ref('')
 const claimStatusFilter = ref<Claim['status'] | 'all'>('all')
 const ideaFormOpen = ref(false)
 const taskCenterOpen = ref(false)
+const claimFormOpen = ref(false)
 const showUnsavedDialog = ref(false)
 const showAssetsDialog = ref(false)
 const showRejectDialog = ref(false)
@@ -109,9 +110,19 @@ const scriptDirty = computed(() => Boolean(selectedVersion.value && (
   || JSON.stringify(draftScenes.value) !== JSON.stringify(selectedVersion.value.scenes)
 )))
 const hasUnsavedChanges = computed(() => projectDirty.value || scriptDirty.value)
-const linkedSceneCount = computed(() => selectedClaim.value
-  ? draftScenes.value.filter((scene) => scene.claimIds.includes(selectedClaim.value!.id)).length
-  : 0)
+const stageOrder: ProjectStatus[] = ['idea', 'research', 'script_draft', 'in_review', 'approved', 'assets']
+const projectTabs = computed(() => [
+  { id: 'idea', label: 'Idea', icon: 'lightbulb' },
+  { id: 'sources', label: `Sources (${sources.value.length})`, icon: 'menu_book' },
+  { id: 'claims', label: `Claims (${claims.value.length})`, icon: 'fact_check' },
+  { id: 'script', label: `Script & Approval (${versions.value.length})`, icon: 'description' },
+] as const)
+const channelName = computed(() => channelStore.channels.find((channel) => channel.id === channelId)?.name ?? '')
+const selectedClaimEvidence = computed(() => (selectedClaim.value?.sources ?? []).map((evidence) => ({
+  ...evidence,
+  source: sources.value.find((source) => source.id === evidence.id),
+})))
+const selectedClaimScenes = computed(() => selectedClaim.value ? claimScenes(selectedClaim.value.id) : [])
 const approvalChecks = computed(() => {
   const sceneCountValid = draftScenes.value.length >= 6 && draftScenes.value.length <= 10
   const durationValid = totalDuration.value >= 60_000 && totalDuration.value <= 90_000
@@ -143,6 +154,42 @@ const claimsByStatus = computed(() => ({
   pending: claims.value.filter((claim) => claim.status === 'needs_review').length,
   unsupported: claims.value.filter((claim) => claim.status === 'unsupported').length,
 }))
+
+function stageProgress(status: ProjectStatus): number {
+  return (stageOrder.indexOf(status) + 1) / stageOrder.length * 100
+}
+
+function relativeTime(value: string): string {
+  const minutes = Math.max(0, Math.floor((currentTime.value - Date.parse(value)) / 60_000))
+  if (minutes < 1) return 'Vừa xong'
+  if (minutes < 60) return `${minutes} phút trước`
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} giờ trước`
+  if (minutes < 43_200) return `${Math.floor(minutes / 1440)} ngày trước`
+  return new Date(value).toLocaleDateString()
+}
+
+function shortCode(prefix: string, id: string): string {
+  return `${prefix}-${id.slice(0, 6).toUpperCase()}`
+}
+
+function claimScenes(claimId: string): string[] {
+  return draftScenes.value
+    .filter((scene) => scene.claimIds.includes(claimId))
+    .map((scene) => `Scene ${String(scene.orderNo).padStart(2, '0')}`)
+}
+
+function claimSummaryLine(claim: Claim): string {
+  const scenes = claimScenes(claim.id)
+  const publisher = claim.sources
+    .map((evidence) => sources.value.find((source) => source.id === evidence.id)?.publisher)
+    .find(Boolean)
+  if (!claim.sources.length) return `${scenes.length ? scenes.join(', ') : 'Chưa liên kết Scene'} · Không có trích dẫn hợp lệ`
+  return `${scenes.length ? `Liên kết: ${scenes.join(', ')}` : 'Chưa liên kết Scene'} · Nguồn: ${publisher ?? claim.sources[0].title}`
+}
+
+function formatClock(value: string): string {
+  return new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+}
 
 onMounted(async () => {
   clockTimer = window.setInterval(() => { currentTime.value = Date.now() }, 1000)
@@ -220,6 +267,13 @@ function openScene(index: number): void {
   selectedSceneIndex.value = index
 }
 
+function updateSceneDuration(scene: Scene, event: Event): void {
+  const target = event.target
+  if (target instanceof HTMLInputElement) {
+    scene.estDurationMs = Number(target.value) * 1000
+  }
+}
+
 function addNewScene(): void {
   addScene()
   selectedSceneIndex.value = draftScenes.value.length - 1
@@ -253,7 +307,7 @@ async function loadWorkspace(): Promise<void> {
     claims.value = nextClaims
     versions.value = nextVersions
     selectedSourceId.value = nextSources[0]?.id ?? ''
-    inspectedSourceId.value = nextSources[0]?.id ?? ''
+    inspectedSourceId.value = ''
     if (!nextClaims.some((item) => item.id === selectedClaimId.value)) {
       selectedClaimId.value = nextClaims[0]?.id ?? ''
     }
@@ -496,490 +550,473 @@ async function confirmMoveToAssets(): Promise<void> {
 
 <template>
   <section class="page content-studio">
-    <div class="page-heading workspace-heading">
-      <div>
-        <p class="eyebrow">
-          CONTENT WORKFLOW
-        </p>
-        <h1>Quy trình nội dung</h1>
-        <p>Quản lý toàn bộ quy trình sản xuất nội dung cho kênh hiện tại.</p>
-      </div>
-      <div class="workspace-actions">
-        <span class="role-label">Vai trò: {{ role ?? 'Đang tải' }}</span>
-        <button
-          class="secondary"
-          @click="taskCenterOpen = true"
-        >
-          Tác vụ AI <span
-            v-if="activeJob"
-            class="live-dot"
-            aria-label="Có tác vụ đang chạy"
-          />
-        </button>
-        <button
-          v-if="canEdit"
-          @click="ideaFormOpen = !ideaFormOpen"
-        >
-          {{ ideaFormOpen ? 'Đóng form' : 'Tạo dự án' }}
-        </button>
-      </div>
-    </div>
-    <p
-      v-if="error"
-      class="error"
-      role="alert"
-    >
-      {{ error }}
-    </p>
-    <p
-      v-if="notice"
-      class="success"
-      role="status"
-    >
-      {{ notice }}
-    </p>
-    <div
-      v-if="selectedProject"
-      class="workflow-overview card"
-    >
-      <div class="workflow-project-heading">
-        <div>
-          <p class="eyebrow">
-            DỰ ÁN ĐANG MỞ
-          </p>
-          <h2>{{ selectedProject.title }}</h2>
-          <p class="muted">
-            {{ selectedProject.topic }}
-          </p>
-        </div>
-        <StatusBadge
-          kind="project"
-          :status="selectedProject.status"
-        />
-      </div>
-      <WorkflowStepper
-        :status="selectedProject.status"
-        @select="activeTab = $event"
-      />
-    </div>
-
-    <div class="studio-grid">
-      <aside class="studio-sidebar">
-        <section
-          v-if="ideaFormOpen"
-          class="card"
-        >
-          <div class="section-heading">
-            <h2>Tạo ý tưởng</h2>
-            <button
-              class="icon-button"
-              type="button"
-              aria-label="Đóng form"
-              @click="ideaFormOpen = false"
-            >
-              ×
-            </button>
-          </div>
-          <form
-            class="form"
-            @submit.prevent="createIdea"
+    <aside class="project-sidebar">
+      <div class="sidebar-head">
+        <div class="sidebar-title-row">
+          <h2>Dự án ({{ projects.length }})</h2>
+          <button
+            v-if="canEdit"
+            class="new-project"
+            type="button"
+            @click="ideaFormOpen = !ideaFormOpen"
           >
-            <label>Tiêu đề <input
-              v-model="newProject.title"
-              required
-              maxlength="240"
-            ></label>
-            <label>Chủ đề <input
-              v-model="newProject.topic"
-              required
-              maxlength="4000"
-            ></label>
-            <label>Ghi chú ý tưởng <textarea
-              v-model="newProject.idea"
-              rows="3"
-            /></label>
-            <label>Thời lượng mục tiêu
-              <select v-model.number="newProject.targetDurationSec">
-                <option :value="60">60 giây</option><option :value="75">75 giây</option><option :value="90">90 giây</option>
-              </select>
-            </label>
-            <button :disabled="busy || !canEdit">
-              Tạo dự án
-            </button>
-          </form>
-        </section>
-        <section class="card project-board">
-          <div class="project-board-heading">
-            <div>
-              <p class="eyebrow">
-                WORKSPACE
-              </p><h2>Dự án <span>{{ projects.length }}</span></h2>
-            </div>
-            <button
-              v-if="canEdit && !ideaFormOpen"
-              class="icon-button"
-              type="button"
-              aria-label="Tạo dự án"
-              title="Tạo dự án"
-              @click="ideaFormOpen = true"
-            >
-              +
-            </button>
-          </div>
-          <label
-            class="visually-hidden"
-            for="project-search"
-          >Tìm dự án</label>
+            <span
+              class="material-symbols-outlined icon-16"
+              aria-hidden="true"
+            >{{ ideaFormOpen ? 'close' : 'add' }}</span>
+            {{ ideaFormOpen ? 'Đóng' : 'Tạo mới' }}
+          </button>
+        </div>
+        <div class="search-field">
+          <span
+            class="material-symbols-outlined icon-16"
+            aria-hidden="true"
+          >search</span>
           <input
             id="project-search"
             v-model="projectSearch"
             type="search"
-            placeholder="Tìm theo tên hoặc chủ đề"
+            placeholder="Tìm dự án..."
+            aria-label="Tìm dự án"
           >
-          <label
-            class="visually-hidden"
-            for="project-status-filter"
-          >Lọc theo trạng thái</label>
-          <select
-            id="project-status-filter"
-            v-model="projectStatusFilter"
+        </div>
+        <select
+          id="project-status-filter"
+          v-model="projectStatusFilter"
+          aria-label="Lọc theo trạng thái"
+        >
+          <option value="all">
+            Tất cả trạng thái
+          </option>
+          <option value="idea">
+            Idea
+          </option>
+          <option value="research">
+            Research
+          </option>
+          <option value="script_draft">
+            Script Draft
+          </option>
+          <option value="in_review">
+            Pending Approval
+          </option>
+          <option value="approved">
+            Approved
+          </option>
+          <option value="assets">
+            Assets
+          </option>
+          <option value="archived">
+            Archived
+          </option>
+        </select>
+      </div>
+      <div class="sidebar-body">
+        <form
+          v-if="ideaFormOpen"
+          class="form idea-form"
+          @submit.prevent="createIdea"
+        >
+          <h3>Tạo ý tưởng</h3>
+          <label>Tiêu đề <input
+            v-model="newProject.title"
+            required
+            maxlength="240"
+          ></label>
+          <label>Chủ đề <input
+            v-model="newProject.topic"
+            required
+            maxlength="4000"
+          ></label>
+          <label>Ghi chú ý tưởng <textarea
+            v-model="newProject.idea"
+            rows="3"
+          /></label>
+          <label>Thời lượng mục tiêu
+            <select v-model.number="newProject.targetDurationSec">
+              <option :value="60">60 giây</option><option :value="75">75 giây</option><option :value="90">90 giây</option>
+            </select>
+          </label>
+          <button :disabled="busy || !canEdit">
+            Tạo dự án
+          </button>
+        </form>
+        <button
+          v-for="project in filteredProjects"
+          :key="project.id"
+          class="project-card"
+          :class="{ active: selectedId === project.id }"
+          type="button"
+          @click="selectProject(project.id)"
+        >
+          <strong>{{ project.title }}</strong>
+          <span class="project-card-meta">
+            <StatusBadge
+              kind="project"
+              :status="project.status"
+            />
+            <small>{{ relativeTime(project.updatedAt) }}</small>
+          </span>
+          <span
+            class="progress-track"
+            aria-hidden="true"
           >
-            <option value="all">
-              Tất cả trạng thái
-            </option>
-            <option value="idea">
-              Ý tưởng
-            </option>
-            <option value="research">
-              Nghiên cứu
-            </option>
-            <option value="script_draft">
-              Bản nháp
-            </option>
-            <option value="in_review">
-              Chờ duyệt
-            </option>
-            <option value="approved">
-              Đã duyệt
-            </option>
-            <option value="assets">
-              Assets
-            </option>
-            <option value="archived">
-              Đã lưu trữ
-            </option>
-          </select>
-          <button
-            v-for="project in filteredProjects"
-            :key="project.id"
-            class="project-choice"
-            :class="{ active: selectedId === project.id }"
-            @click="selectProject(project.id)"
-          >
-            <span class="project-choice-top">
-              <strong>{{ project.title }}</strong>
+            <span
+              class="progress-fill"
+              :style="{ width: `${stageProgress(project.status)}%` }"
+            />
+          </span>
+        </button>
+        <p
+          v-if="!projects.length && !loading"
+          class="empty"
+        >
+          Chưa có dự án. Tạo ý tưởng đầu tiên.
+        </p>
+        <p
+          v-else-if="!filteredProjects.length"
+          class="empty"
+        >
+          Không tìm thấy dự án phù hợp.
+        </p>
+        <p
+          v-if="!canEdit"
+          class="permission-note"
+        >
+          Bạn có quyền xem. Chỉ Editor hoặc Owner mới có thể tạo và sửa nội dung.
+        </p>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header
+        v-if="selectedProject"
+        class="workspace-header"
+      >
+        <div class="header-top">
+          <div class="header-meta">
+            <div class="header-chips">
+              <span class="mono-code">{{ shortCode('PRJ', selectedProject.id) }}</span>
+              <span
+                v-if="channelName"
+                class="pill pill-neutral"
+              >{{ channelName }}</span>
               <StatusBadge
                 kind="project"
-                :status="project.status"
+                :status="selectedProject.status"
+                prefix="Project: "
               />
-            </span>
-            <small>{{ project.topic }}</small>
-            <small class="project-updated">Cập nhật {{ new Date(project.updatedAt).toLocaleDateString() }}</small>
+            </div>
+            <h1>{{ selectedProject.title }}</h1>
+          </div>
+          <div class="header-actions">
+            <span class="script-target">Mục tiêu: {{ selectedProject.targetDurationSec }}s</span>
+            <button
+              class="secondary ai-script-button"
+              type="button"
+              :disabled="busy || !canEdit"
+              @click="createScript"
+            >
+              <span
+                class="material-symbols-outlined"
+                aria-hidden="true"
+              >auto_fix_high</span>
+              Tạo Script bằng AI
+            </button>
+          </div>
+        </div>
+        <WorkflowStepper
+          :status="selectedProject.status"
+          @select="activeTab = $event"
+        />
+        <div
+          role="tablist"
+          aria-label="Các bước làm việc"
+          class="workflow-tabs"
+        >
+          <button
+            v-for="tab in projectTabs"
+            :key="tab.id"
+            role="tab"
+            type="button"
+            :aria-selected="activeTab === tab.id"
+            :class="{ active: activeTab === tab.id }"
+            @click="activeTab = tab.id"
+          >
+            <span
+              class="material-symbols-outlined"
+              :style="activeTab === tab.id ? { fontVariationSettings: `'FILL' 1` } : undefined"
+              aria-hidden="true"
+            >{{ tab.icon }}</span>
+            {{ tab.label }}
           </button>
-          <p
-            v-if="!projects.length && !loading"
-            class="empty"
-          >
-            Chưa có dự án. Tạo ý tưởng đầu tiên.
-          </p>
-          <p
-            v-else-if="!filteredProjects.length"
-            class="empty"
-          >
-            Không tìm thấy dự án phù hợp.
-          </p>
-          <p
-            v-if="!canEdit"
-            class="permission-note"
-          >
-            Bạn có quyền xem. Chỉ Editor hoặc Owner mới có thể tạo và sửa nội dung.
-          </p>
-        </section>
-      </aside>
+        </div>
+      </header>
+      <p
+        v-if="error"
+        class="error workspace-alert"
+        role="alert"
+      >
+        {{ error }}
+      </p>
+      <p
+        v-if="notice"
+        class="success workspace-alert"
+        role="status"
+      >
+        {{ notice }}
+      </p>
 
       <div
         v-if="selectedProject"
-        class="studio-main"
+        class="workspace-panels"
       >
-        <nav
-          class="workflow-tabs"
-          aria-label="Các phần của quy trình nội dung"
-        >
-          <button
-            :class="{ active: activeTab === 'idea' }"
-            @click="activeTab = 'idea'"
-          >
-            Ý tưởng
-          </button>
-          <button
-            :class="{ active: activeTab === 'sources' }"
-            @click="activeTab = 'sources'"
-          >
-            Nguồn <span>{{ sources.length }}</span>
-          </button>
-          <button
-            :class="{ active: activeTab === 'claims' }"
-            @click="activeTab = 'claims'"
-          >
-            Claims <span>{{ claims.length }}</span>
-          </button>
-          <button
-            :class="{ active: activeTab === 'script' }"
-            @click="activeTab = 'script'"
-          >
-            Kịch bản &amp; duyệt <span>{{ versions.length }}</span>
-          </button>
-        </nav>
         <section
           v-if="activeTab === 'idea'"
-          class="card"
+          class="idea-panel"
         >
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">
-                PROJECT DETAILS
-              </p><h2>Thông tin ý tưởng</h2>
+          <div class="idea-card">
+            <div class="idea-card-head">
+              <div>
+                <h2>Thông tin ý tưởng (Idea)</h2>
+                <p>Tạo {{ new Date(selectedProject.createdAt).toLocaleDateString() }} · Cập nhật lần cuối {{ relativeTime(selectedProject.updatedAt) }}</p>
+              </div>
+              <StatusBadge
+                kind="project"
+                :status="selectedProject.status"
+              />
             </div>
-            <span class="muted">
-              Tạo {{ new Date(selectedProject.createdAt).toLocaleDateString() }}
-              · Cập nhật {{ new Date(selectedProject.updatedAt).toLocaleString() }}
-            </span>
+            <form
+              class="idea-form-grid"
+              @submit.prevent="saveProjectDetails"
+            >
+              <label class="idea-full">Tiêu đề dự án
+                <input
+                  v-model="projectForm.title"
+                  required
+                  :disabled="!canEdit"
+                >
+              </label>
+              <label>Chủ đề (Topic)
+                <input
+                  v-model="projectForm.topic"
+                  required
+                  :disabled="!canEdit"
+                >
+              </label>
+              <label>Thời lượng mục tiêu
+                <select
+                  v-model.number="projectForm.targetDurationSec"
+                  :disabled="!canEdit"
+                >
+                  <option :value="60">60 giây</option>
+                  <option :value="75">75 giây</option>
+                  <option :value="90">90 giây</option>
+                </select>
+              </label>
+              <label class="idea-full">Ghi chú sản xuất (Notes)
+                <textarea
+                  v-model="projectForm.idea"
+                  rows="3"
+                  :disabled="!canEdit"
+                />
+              </label>
+              <div class="idea-actions">
+                <button
+                  type="submit"
+                  :disabled="busy || !canEdit"
+                >
+                  Lưu thay đổi
+                </button>
+              </div>
+            </form>
           </div>
-          <form
-            class="form-grid"
-            @submit.prevent="saveProjectDetails"
-          >
-            <label>Tiêu đề <input
-              v-model="projectForm.title"
-              required
-              :disabled="!canEdit"
-            ></label>
-            <label>Chủ đề <input
-              v-model="projectForm.topic"
-              required
-              :disabled="!canEdit"
-            ></label>
-            <label class="full-width">Ý tưởng <textarea
-              v-model="projectForm.idea"
-              rows="2"
-              :disabled="!canEdit"
-            /></label>
-            <label>Thời lượng (60–90 giây)
-              <input
-                v-model.number="projectForm.targetDurationSec"
-                type="number"
-                min="60"
-                max="90"
-                required
-                :disabled="!canEdit"
-              >
-            </label>
-            <button :disabled="busy || !canEdit">
-              Lưu ý tưởng
-            </button>
-          </form>
         </section>
 
         <section
           v-if="activeTab === 'sources'"
-          class="card"
+          class="panel"
+          role="tabpanel"
         >
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">
-                Research Agent
-              </p><h2>Nghiên cứu và nguồn</h2>
-            </div><span>{{ sources.length }} nguồn</span>
-          </div>
-          <p class="muted">
-            Chỉ crawl URL HTTPS thuộc WHO, UNICEF hoặc Bộ Y tế Việt Nam; không dùng nội dung từ domain khác.
-          </p>
-          <label>URL nguồn chính thức (mỗi URL một dòng)
-            <textarea
-              v-model="seedUrls"
-              rows="3"
-              placeholder="https://www.who.int/..."
-              :disabled="!canEdit"
-            />
-          </label>
-          <button
-            class="top-gap"
-            :disabled="busy || !canEdit || !seedUrls.trim()"
-            @click="startResearch"
-          >
-            Bắt đầu nghiên cứu
-          </button>
-          <section
-            class="task-monitor"
-            aria-labelledby="task-monitor-title"
-          >
-            <div class="section-heading">
-              <div>
-                <p class="eyebrow">
-                  AI TASK MONITOR
-                </p><h3 id="task-monitor-title">
-                  Tác vụ của dự án
-                </h3>
-              </div>
-              <button
-                class="secondary small"
-                :disabled="!selectedProject"
-                @click="loadJobs"
-              >
-                Làm mới
-              </button>
-            </div>
-            <p
-              v-if="taskError"
-              class="error"
-              role="alert"
-            >
-              {{ taskError }}
-            </p>
-            <p
-              v-if="activeJob"
-              class="active-job-line"
-            >
-              <span class="live-dot" /> Đang xử lý {{ activeJob.type === 'research' ? 'nghiên cứu' : 'tạo kịch bản' }} · {{ activeJobDuration }}
-            </p>
-            <p
-              v-if="!jobs.length && !taskError"
-              class="empty"
-            >
-              Chưa có tác vụ AI cho dự án này.
-            </p>
-            <ul
-              v-else
-              class="job-list"
-            >
-              <li
-                v-for="job in jobs.slice(0, 5)"
-                :key="job.id"
-              >
-                <div>
-                  <strong>{{ job.type === 'research' ? 'Nghiên cứu' : 'Tạo kịch bản' }}</strong>
-                  <small>{{ new Date(job.createdAt).toLocaleString() }} · {{ job.id.slice(0, 8) }}</small>
-                  <small
-                    v-if="job.errorMessage"
-                    class="job-error"
-                  >{{ job.errorMessage }}</small>
-                </div>
-                <StatusBadge
-                  kind="job"
-                  :status="job.status"
-                />
-              </li>
-            </ul>
-            <small class="muted">Chỉ hiển thị trạng thái do máy chủ cung cấp; không có phần trăm tiến độ hoặc thao tác thử lại.</small>
-          </section>
-          <label class="library-search">
-            Tìm trong thư viện nguồn
-            <input
-              v-model="sourceSearch"
-              type="search"
-              placeholder="Tiêu đề, nhà xuất bản hoặc URL"
-            >
-          </label>
-          <div
-            v-if="filteredSources.length"
-            class="source-list"
-          >
-            <div
-              class="source-table-head"
-              aria-hidden="true"
-            >
-              <span>Tiêu đề</span>
-              <span>Nhà xuất bản</span>
-              <span>Loại nguồn</span>
-              <span>Độ tin cậy</span>
-            </div>
-            <details
-              v-for="source in filteredSources"
-              :key="source.id"
-              class="source-item"
-            >
-              <summary>
-                <strong>{{ source.title }}</strong>
-                <span>{{ source.publisher }}</span>
-                <span>{{ source.sourceType }}</span>
-                <StatusBadge
-                  kind="source"
-                  :status="source.credibility"
-                />
-              </summary>
-              <p>
-                {{ source.publisher }} · <a
-                  :href="source.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >{{ source.url }}</a>
+          <div class="panel-split sources-split">
+            <div class="surface research-input">
+              <h2>Thu thập nguồn tài liệu (Research)</h2>
+              <p class="hint">
+                Nhập danh sách URL HTTPS (mỗi dòng một URL). Chỉ hỗ trợ nguồn WHO, UNICEF và Bộ Y tế Việt Nam.
               </p>
-              <blockquote>{{ source.excerpt }}</blockquote>
+              <textarea
+                v-model="seedUrls"
+                class="mono-field"
+                rows="4"
+                aria-label="URL nguồn chính thức"
+                placeholder="https://www.who.int/..."
+                :disabled="!canEdit"
+              />
               <button
-                class="secondary small"
-                @click="inspectedSourceId = source.id"
+                class="start-research"
+                :disabled="busy || !canEdit || !seedUrls.trim()"
+                @click="startResearch"
               >
-                Xem chi tiết nguồn
+                <span
+                  class="material-symbols-outlined"
+                  aria-hidden="true"
+                >travel_explore</span>
+                Start Research
               </button>
-              <button
-                v-if="canEdit"
-                class="secondary small"
-                @click="useSourceForClaim(source)"
+            </div>
+            <div
+              class="surface task-monitor"
+              aria-labelledby="task-monitor-title"
+            >
+              <div class="surface-head">
+                <h2 id="task-monitor-title">
+                  Theo dõi tác vụ Research
+                </h2>
+                <button
+                  class="secondary small"
+                  type="button"
+                  :disabled="!selectedProject"
+                  @click="loadJobs"
+                >
+                  Làm mới
+                </button>
+              </div>
+              <p
+                v-if="taskError"
+                class="error"
+                role="alert"
               >
-                Dùng nguồn tạo claim
-              </button>
-            </details>
+                {{ taskError }}
+              </p>
+              <p
+                v-if="!jobs.length && !taskError"
+                class="empty"
+              >
+                Chưa có tác vụ AI cho dự án này.
+              </p>
+              <ul
+                v-else
+                class="job-list"
+              >
+                <li
+                  v-for="job in jobs.slice(0, 5)"
+                  :key="job.id"
+                >
+                  <div>
+                    <span class="mono-code">{{ shortCode('TSK', job.id) }} · {{ job.type === 'research' ? 'Research' : 'Script' }}</span>
+                    <small>
+                      Bắt đầu: {{ formatClock(job.createdAt) }}<template v-if="activeJob?.id === job.id"> · Thời gian chạy: {{ activeJobDuration }}</template>
+                    </small>
+                    <small
+                      v-if="job.errorMessage"
+                      class="job-error"
+                    >{{ job.errorMessage }}</small>
+                  </div>
+                  <StatusBadge
+                    kind="job"
+                    :status="job.status"
+                  />
+                </li>
+              </ul>
+            </div>
           </div>
-          <p
-            v-else
-            class="empty"
-          >
-            {{ sources.length ? 'Không tìm thấy nguồn phù hợp.' : 'Chưa có nguồn nghiên cứu.' }}
-          </p>
+          <div class="surface library">
+            <div class="library-head">
+              <h2>Thư viện nguồn ({{ sources.length }})</h2>
+              <div class="search-field library-search">
+                <span
+                  class="material-symbols-outlined icon-16"
+                  aria-hidden="true"
+                >search</span>
+                <input
+                  v-model="sourceSearch"
+                  type="search"
+                  placeholder="Tìm tiêu đề, đơn vị phát hành hoặc URL"
+                  aria-label="Tìm trong thư viện nguồn"
+                >
+              </div>
+            </div>
+            <div
+              v-if="filteredSources.length"
+              class="table-wrap"
+            >
+              <table class="source-table">
+                <thead>
+                  <tr>
+                    <th>Tiêu đề nguồn</th>
+                    <th>Đơn vị phát hành</th>
+                    <th>Loại nguồn</th>
+                    <th>Độ tin cậy</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="source in filteredSources"
+                    :key="source.id"
+                    tabindex="0"
+                    :class="{ active: inspectedSourceId === source.id }"
+                    @click="inspectedSourceId = source.id"
+                    @keydown.enter="inspectedSourceId = source.id"
+                  >
+                    <td class="source-title">
+                      {{ source.title }}
+                    </td>
+                    <td>{{ source.publisher }}</td>
+                    <td>{{ source.sourceType }}</td>
+                    <td>
+                      <StatusBadge
+                        kind="source"
+                        :status="source.credibility"
+                      />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p
+              v-else
+              class="empty library-empty"
+            >
+              {{ sources.length ? 'Không tìm thấy nguồn phù hợp.' : 'Chưa có nguồn nghiên cứu.' }}
+            </p>
+          </div>
           <aside
             v-if="inspectedSource"
-            class="source-detail-drawer"
+            class="surface source-detail"
             aria-label="Chi tiết nguồn"
           >
-            <div class="section-heading">
-              <div>
-                <p class="eyebrow">
-                  SOURCE DETAIL
-                </p><h3>{{ inspectedSource.title }}</h3>
-              </div>
+            <div class="surface-head">
+              <h2>{{ inspectedSource.title }}</h2>
               <button
-                class="icon-button"
+                class="secondary small"
                 type="button"
                 aria-label="Đóng chi tiết nguồn"
                 @click="inspectedSourceId = ''"
               >
-                ×
+                <span
+                  class="material-symbols-outlined"
+                  aria-hidden="true"
+                >close</span>
               </button>
             </div>
-            <p>{{ inspectedSource.publisher }} · {{ inspectedSource.sourceType }} · Truy cập {{ new Date(inspectedSource.accessedAt).toLocaleDateString() }}</p>
-            <StatusBadge
-              kind="source"
-              :status="inspectedSource.credibility"
-            />
-            <p>
+            <p class="hint">
+              {{ inspectedSource.publisher }} · {{ inspectedSource.sourceType }} · Truy cập {{ new Date(inspectedSource.accessedAt).toLocaleDateString() }}
+            </p>
+            <div class="source-link-row">
               <a
+                class="mono-code"
                 :href="inspectedSource.url"
                 target="_blank"
                 rel="noopener noreferrer"
               >{{ inspectedSource.url }}</a>
-            </p>
+              <StatusBadge
+                kind="source"
+                :status="inspectedSource.credibility"
+                prefix="Trust: "
+              />
+            </div>
             <blockquote>{{ inspectedSource.excerpt }}</blockquote>
-            <h4>Claims sử dụng nguồn này</h4>
+            <h3>Claims sử dụng nguồn này</h3>
             <ul
               v-if="claimsForInspectedSource.length"
               class="evidence-list"
@@ -988,7 +1025,8 @@ async function confirmMoveToAssets(): Promise<void> {
                 v-for="claim in claimsForInspectedSource"
                 :key="claim.id"
               >
-                {{ claim.text }} <StatusBadge
+                <span>{{ claim.text }}</span>
+                <StatusBadge
                   kind="claim"
                   :status="claim.status"
                 />
@@ -996,56 +1034,88 @@ async function confirmMoveToAssets(): Promise<void> {
             </ul>
             <p
               v-else
-              class="muted"
+              class="hint"
             >
               Chưa có claim nào gắn với nguồn này.
             </p>
+            <button
+              v-if="canEdit"
+              class="secondary small source-claim-action"
+              type="button"
+              @click="useSourceForClaim(inspectedSource)"
+            >
+              Dùng nguồn tạo claim
+            </button>
           </aside>
         </section>
 
         <section
           v-if="activeTab === 'claims'"
-          class="card"
+          class="panel panel-claims"
+          role="tabpanel"
         >
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">
-                Fact extraction &amp; review
-              </p><h2>Claims có dẫn chứng</h2>
+          <div class="claim-metrics">
+            <div class="metric">
+              <span>Tổng số Claims</span>
+              <strong>{{ claimsByStatus.total }}</strong>
+            </div>
+            <div class="metric metric-success">
+              <span>Verified</span>
+              <strong>{{ claimsByStatus.verified }}</strong>
+            </div>
+            <div class="metric metric-warning">
+              <span>Pending</span>
+              <strong>{{ claimsByStatus.pending }}</strong>
+            </div>
+            <div class="metric metric-error">
+              <span>Unsupported</span>
+              <strong>{{ claimsByStatus.unsupported }}</strong>
             </div>
           </div>
-          <div class="claim-stats">
-            <div><strong>{{ claimsByStatus.total }}</strong><span>Tổng claim</span></div>
-            <div><strong>{{ claimsByStatus.verified }}</strong><span>Đã xác nhận</span></div>
-            <div><strong>{{ claimsByStatus.pending }}</strong><span>Chờ xác nhận</span></div>
-            <div><strong>{{ claimsByStatus.unsupported }}</strong><span>Không hỗ trợ</span></div>
-          </div>
-          <p class="muted">
-            Claim mới luôn cần reviewer xác nhận. Trích dẫn phải khớp nguyên văn với nội dung nguồn đã crawl.
-          </p>
-          <div class="claim-layout">
-            <div class="claim-list-column">
+          <div class="panel-split claims-split">
+            <div class="surface claim-list-column">
               <div class="claim-filters">
-                <label>
-                  Tìm claim
-                  <input
-                    v-model="claimSearch"
-                    type="search"
-                    placeholder="Tìm theo nội dung claim"
-                  >
-                </label>
-                <label>
-                  Trạng thái
-                  <select v-model="claimStatusFilter">
-                    <option value="all">Tất cả</option>
-                    <option value="needs_review">Chờ xác nhận</option>
-                    <option value="supported">Đã xác nhận</option>
-                    <option value="unsupported">Không hỗ trợ</option>
-                  </select>
-                </label>
+                <input
+                  v-model="claimSearch"
+                  type="search"
+                  placeholder="Tìm Claim hoặc ID..."
+                  aria-label="Tìm Claim"
+                >
+                <select
+                  v-model="claimStatusFilter"
+                  aria-label="Lọc Claim"
+                >
+                  <option value="all">
+                    Tất cả
+                  </option>
+                  <option value="needs_review">
+                    Pending
+                  </option>
+                  <option value="supported">
+                    Verified
+                  </option>
+                  <option value="unsupported">
+                    Unsupported
+                  </option>
+                </select>
               </div>
-              <form
+              <p class="hint">
+                Claim mới luôn cần reviewer xác nhận. Trích dẫn phải khớp nguyên văn với nội dung nguồn đã crawl.
+              </p>
+              <button
                 v-if="sources.length && canEdit"
+                class="secondary small claim-add-toggle"
+                type="button"
+                @click="claimFormOpen = !claimFormOpen"
+              >
+                <span
+                  class="material-symbols-outlined icon-16"
+                  aria-hidden="true"
+                >{{ claimFormOpen ? 'close' : 'add' }}</span>
+                {{ claimFormOpen ? 'Đóng form' : 'Thêm claim' }}
+              </button>
+              <form
+                v-if="claimFormOpen && sources.length && canEdit"
                 class="form claim-create-form"
                 @submit.prevent="addClaim"
               >
@@ -1077,45 +1147,35 @@ async function confirmMoveToAssets(): Promise<void> {
                   Lưu claim chờ duyệt
                 </button>
               </form>
-              <article
-                v-for="claim in filteredClaims"
-                :key="claim.id"
-                class="claim-choice"
-                :class="{ active: selectedClaimId === claim.id }"
-              >
+              <div class="claim-list">
                 <button
-                  class="claim-select"
+                  v-for="claim in filteredClaims"
+                  :key="claim.id"
+                  type="button"
+                  class="claim-choice"
+                  :class="{ active: selectedClaimId === claim.id }"
                   @click="selectedClaimId = claim.id"
                 >
-                  <span class="claim-choice-status">
-                    <StatusBadge
-                      kind="claim"
-                      :status="claim.status"
-                    />
-                    <StatusBadge
-                      kind="risk"
-                      :status="claim.riskLevel"
-                    />
+                  <span class="claim-choice-top">
+                    <span
+                      class="mono-code"
+                      :class="{ 'mono-primary': selectedClaimId === claim.id }"
+                    >{{ shortCode('CLM', claim.id) }}</span>
+                    <span class="claim-choice-status">
+                      <StatusBadge
+                        kind="risk"
+                        :status="claim.riskLevel"
+                      />
+                      <StatusBadge
+                        kind="claim"
+                        :status="claim.status"
+                      />
+                    </span>
                   </span>
                   <strong>{{ claim.text }}</strong>
-                  <small>{{ claim.sources.length }} nguồn dẫn chứng</small>
+                  <small>{{ claimSummaryLine(claim) }}</small>
                 </button>
-                <span
-                  v-if="canReview && claim.status === 'needs_review'"
-                  class="claim-actions"
-                >
-                  <button
-                    class="small"
-                    :disabled="busy"
-                    @click="setClaimReview(claim.id, 'supported')"
-                  >Xác nhận</button>
-                  <button
-                    class="small danger"
-                    :disabled="busy"
-                    @click="setClaimReview(claim.id, 'unsupported')"
-                  >Không hỗ trợ</button>
-                </span>
-              </article>
+              </div>
               <p
                 v-if="!filteredClaims.length"
                 class="empty"
@@ -1128,125 +1188,194 @@ async function confirmMoveToAssets(): Promise<void> {
               >
                 Chỉ Reviewer hoặc Owner mới có thể xác nhận hoặc đánh dấu claim không hỗ trợ.
               </p>
+              <button
+                class="create-script"
+                type="button"
+                :disabled="busy || !canEdit || !approvedClaims.length"
+                @click="createScript"
+              >
+                Tạo kịch bản từ claims đã xác nhận
+              </button>
             </div>
-            <aside
+            <div
               v-if="selectedClaim"
-              class="claim-detail"
+              class="surface claim-detail"
             >
-              <p class="eyebrow">
-                CLAIM DETAIL
-              </p>
-              <h3>{{ selectedClaim.text }}</h3>
-              <p class="claim-id">
-                ID: {{ selectedClaim.id }}
-              </p>
-              <div class="claim-choice-status">
-                <StatusBadge
-                  kind="claim"
-                  :status="selectedClaim.status"
-                />
-                <StatusBadge
-                  kind="risk"
-                  :status="selectedClaim.riskLevel"
-                />
+              <div class="claim-detail-head">
+                <div class="claim-detail-chips">
+                  <span class="mono-code mono-chip">{{ shortCode('CLM', selectedClaim.id) }}</span>
+                  <StatusBadge
+                    kind="claim"
+                    :status="selectedClaim.status"
+                    :suffix="selectedClaim.status === 'needs_review' ? ' Review' : ''"
+                  />
+                  <StatusBadge
+                    kind="risk"
+                    :status="selectedClaim.riskLevel"
+                  />
+                </div>
+                <div
+                  v-if="canReview && selectedClaim.status === 'needs_review'"
+                  class="claim-actions"
+                >
+                  <button
+                    class="btn-reject"
+                    type="button"
+                    :disabled="busy"
+                    @click="setClaimReview(selectedClaim.id, 'unsupported')"
+                  >
+                    <span
+                      class="material-symbols-outlined"
+                      aria-hidden="true"
+                    >cancel</span>
+                    Đánh dấu Unsupported
+                  </button>
+                  <button
+                    class="btn-verify"
+                    type="button"
+                    :disabled="busy"
+                    @click="setClaimReview(selectedClaim.id, 'supported')"
+                  >
+                    <span
+                      class="material-symbols-outlined"
+                      aria-hidden="true"
+                    >verified</span>
+                    Xác minh (Verify)
+                  </button>
+                </div>
               </div>
-              <h4>Chứng cứ nguồn</h4>
-              <article
-                v-for="evidence in selectedClaim.sources"
-                :key="evidence.id"
-                class="evidence-card"
-              >
-                <strong>{{ evidence.title }}</strong>
-                <blockquote>“{{ evidence.quote }}”</blockquote>
-                <p
-                  v-if="sources.find((source) => source.id === evidence.id)"
-                  class="muted"
-                >
-                  {{ sources.find((source) => source.id === evidence.id)?.publisher }} ·
-                  {{ sources.find((source) => source.id === evidence.id)?.credibility }}
+
+              <div class="trace-path">
+                <template v-if="selectedClaimScenes.length">
+                  <span
+                    v-for="scene in selectedClaimScenes"
+                    :key="scene"
+                    class="trace-chip"
+                  >{{ scene }}</span>
+                </template>
+                <span
+                  v-else
+                  class="trace-chip trace-label"
+                >Chưa liên kết Scene</span>
+                <span
+                  class="material-symbols-outlined icon-16 trace-arrow"
+                  aria-hidden="true"
+                >arrow_forward</span>
+                <span class="trace-chip trace-claim">{{ shortCode('CLM', selectedClaim.id) }}</span>
+                <template v-if="selectedClaimEvidence.length">
+                  <span
+                    class="material-symbols-outlined icon-16 trace-arrow"
+                    aria-hidden="true"
+                  >arrow_forward</span>
+                  <span class="trace-chip trace-label">Trích dẫn nguyên văn</span>
+                  <span
+                    class="material-symbols-outlined icon-16 trace-arrow"
+                    aria-hidden="true"
+                  >arrow_forward</span>
+                  <span class="trace-chip trace-trust">{{ selectedClaimEvidence[0].source?.publisher ?? selectedClaimEvidence[0].title }} · Trust: {{ selectedClaimEvidence[0].source?.credibility === 'trusted' ? 'High' : 'Unverified' }}</span>
+                </template>
+              </div>
+
+              <div class="detail-field">
+                <span class="field-label">Nội dung Claim</span>
+                <p class="claim-text">
+                  {{ selectedClaim.text }}
                 </p>
-                <a
-                  :href="evidence.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >{{ evidence.url }}</a>
-                <button
-                  class="secondary small"
-                  @click="activeTab = 'sources'; inspectedSourceId = evidence.id"
+              </div>
+
+              <template v-if="selectedClaimEvidence.length">
+                <template
+                  v-for="evidence in selectedClaimEvidence"
+                  :key="evidence.id"
                 >
-                  Mở nguồn
-                </button>
-              </article>
-              <h4>Scene đang sử dụng claim này</h4>
-              <p
-                v-if="linkedSceneCount"
-                class="muted"
-              >
-                {{ linkedSceneCount }} scene trong version đang chọn.
-              </p>
+                  <div class="detail-field">
+                    <span class="field-label">Trích đoạn nguyên văn (Exact Quote)</span>
+                    <blockquote class="exact-quote">
+                      “{{ evidence.quote }}”
+                    </blockquote>
+                  </div>
+                  <div class="source-card">
+                    <div class="source-card-copy">
+                      <strong>{{ evidence.title }}</strong>
+                      <a
+                        class="mono-code"
+                        :href="evidence.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >{{ evidence.url }}</a>
+                    </div>
+                    <div class="source-card-actions">
+                      <StatusBadge
+                        v-if="evidence.source"
+                        kind="source"
+                        :status="evidence.source.credibility"
+                        prefix="Trust: "
+                      />
+                      <button
+                        class="secondary small"
+                        type="button"
+                        @click="activeTab = 'sources'; inspectedSourceId = evidence.id"
+                      >
+                        Mở nguồn
+                      </button>
+                    </div>
+                  </div>
+                </template>
+              </template>
               <p
                 v-else
-                class="muted"
+                class="hint"
               >
-                Chưa được liên kết với scene của version đang chọn.
+                Claim này chưa có trích dẫn nguồn hợp lệ.
               </p>
-            </aside>
+            </div>
             <p
               v-else-if="claims.length"
-              class="empty"
+              class="surface empty claim-detail-empty"
             >
               Chọn claim để xem nội dung và chứng cứ.
             </p>
           </div>
-          <button
-            class="top-gap"
-            :disabled="busy || !canEdit || !approvedClaims.length"
-            @click="createScript"
-          >
-            Tạo kịch bản từ claims đã xác nhận
-          </button>
         </section>
 
         <section
           v-if="activeTab === 'script'"
-          class="card"
+          class="script-panel"
         >
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">
-                Script Agent · AI-assisted, cần duyệt
-              </p><h2>Script editor &amp; scenes</h2>
-            </div><StatusBadge
-              v-if="selectedVersion"
-              kind="version"
-              :status="selectedVersion.status"
-            />
-          </div>
           <div class="script-layout">
-            <aside class="version-history">
-              <div class="section-heading">
-                <h3>Phiên bản</h3><span>{{ versions.length }}</span>
+            <aside class="version-history surface">
+              <div class="version-history-head">
+                <h2>Lịch sử phiên bản</h2>
+                <button
+                  class="icon-button"
+                  type="button"
+                  title="So sánh phiên bản"
+                  aria-label="So sánh phiên bản"
+                >
+                  <span
+                    class="material-symbols-outlined"
+                    aria-hidden="true"
+                  >compare_arrows</span>
+                </button>
               </div>
               <button
                 v-for="version in versions"
                 :key="version.id"
                 class="version-choice"
                 :class="{ active: selectedVersionId === version.id }"
+                type="button"
                 @click="selectedVersionId = version.id"
               >
-                <span class="version-choice-heading">v{{ version.versionNo }} <StatusBadge
-                  kind="version"
-                  :status="version.status"
-                /></span>
-                <small>{{ version.origin === 'ai' ? 'AI tạo' : 'Chỉnh sửa thủ công' }}</small>
+                <span class="version-choice-heading">
+                  <span>v{{ version.versionNo }}</span>
+                  <StatusBadge
+                    kind="version"
+                    :status="version.status"
+                  />
+                </span>
+                <small>{{ version.origin === 'ai' ? 'AI Generated' : `Manual Edit · ${auth.user?.displayName ?? 'Người dùng'}` }}</small>
                 <small>{{ new Date(version.createdAt).toLocaleString() }}</small>
               </button>
-              <p
-                v-if="selectedVersion?.notes"
-                class="muted"
-              >
-                {{ selectedVersion.notes }}
-              </p>
               <p
                 v-if="!versions.length"
                 class="empty"
@@ -1254,23 +1383,51 @@ async function confirmMoveToAssets(): Promise<void> {
                 Chưa có phiên bản.
               </p>
             </aside>
+
             <div class="script-editor-column">
               <div
                 v-if="selectedVersion"
                 class="script-edit-form"
               >
-                <div class="script-title-row">
-                  <label>Tiêu đề kịch bản
-                    <input
-                      v-model="draftTitle"
-                      :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
+                <div class="script-meta-bar">
+                  <div>
+                    <strong>Kịch bản v{{ selectedVersion.versionNo }} ({{ selectedVersion.status === 'draft' ? 'Draft' : selectedVersion.status === 'in_review' ? 'Submitted' : selectedVersion.status === 'approved' ? 'Approved' : 'Rejected' }})</strong>
+                    <div class="script-metrics">
+                      <span :class="{ invalid: totalDuration < 60000 || totalDuration > 90000 }">
+                        Thời lượng: {{ (totalDuration / 1000).toFixed(0) }}s / 60–90s
+                      </span>
+                      <span :class="{ invalid: draftScenes.length < 6 || draftScenes.length > 10 }">
+                        Số Scene: {{ draftScenes.length }} / 6–10
+                      </span>
+                    </div>
+                  </div>
+                  <div class="script-meta-actions">
+                    <button
+                      class="secondary"
+                      type="button"
+                      :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review' || draftScenes.length >= 10 || !approvedClaims.length"
+                      @click="addNewScene"
                     >
-                  </label>
-                  <div class="script-summary">
-                    <strong>{{ draftScenes.length }}</strong><span>scene</span>
-                    <strong>{{ (totalDuration / 1000).toFixed(1) }}</strong><span>giây</span>
+                      <span
+                        class="material-symbols-outlined"
+                        aria-hidden="true"
+                      >add</span>
+                      Thêm Scene
+                    </button>
+                    <button
+                      type="button"
+                      :disabled="busy || !canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
+                      @click="saveScript"
+                    >
+                      <span
+                        class="material-symbols-outlined"
+                        aria-hidden="true"
+                      >save</span>
+                      Lưu thành bản mới
+                    </button>
                   </div>
                 </div>
+
                 <div class="scene-list">
                   <article
                     v-for="(scene, index) in draftScenes"
@@ -1279,102 +1436,100 @@ async function confirmMoveToAssets(): Promise<void> {
                     :class="{ selected: selectedSceneIndex === index }"
                     @click="openScene(index)"
                   >
-                    <div class="scene-title">
-                      <h3>Scene {{ index + 1 }}</h3><button
-                        class="danger small"
-                        :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review' || draftScenes.length <= 6"
-                        @click="removeScene(index)"
-                      >
-                        Xóa
-                      </button>
-                    </div>
-                    <label>Narration <textarea
-                      v-model="scene.narrationText"
-                      rows="3"
-                      required
-                      :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
-                    /></label>
-                    <label>Caption / chữ trên màn hình <textarea
-                      v-model="scene.onScreenText"
-                      rows="2"
-                      :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
-                    /></label>
-                    <label>Đề xuất hình ảnh <textarea
-                      v-model="scene.visualBrief"
-                      rows="2"
-                      :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
-                    /></label>
-                    <label>Thời lượng (ms) <input
-                      v-model.number="scene.estDurationMs"
-                      type="number"
-                      min="1"
-                      max="90000"
-                      :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
-                    ></label>
-                    <label>Claims liên kết
-                      <select
-                        v-model="scene.claimIds"
-                        multiple
-                        size="3"
-                        :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
-                      >
-                        <option
-                          v-for="claim in approvedClaims"
-                          :key="claim.id"
-                          :value="claim.id"
-                        >{{ claim.text.slice(0, 100) }}</option>
-                      </select>
-                    </label>
+                    <template v-if="selectedSceneIndex === index">
+                      <header class="scene-editor-head">
+                        <div class="scene-title">
+                          <span class="scene-number">SCENE {{ String(index + 1).padStart(2, '0') }}</span>
+                          <h3>{{ scene.onScreenText || `Scene ${index + 1}` }}</h3>
+                        </div>
+                        <div class="scene-actions">
+                          <span class="scene-duration">{{ (scene.estDurationMs / 1000).toFixed(0) }}s</span>
+                          <button
+                            class="danger icon-delete"
+                            type="button"
+                            :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review' || draftScenes.length <= 6"
+                            @click.stop="removeScene(index)"
+                          >
+                            <span
+                              class="material-symbols-outlined"
+                              aria-hidden="true"
+                            >delete</span>
+                          </button>
+                        </div>
+                      </header>
+                      <div class="scene-fields">
+                        <label>Voice Over (Lời thoại)
+                          <textarea
+                            v-model="scene.narrationText"
+                            rows="2"
+                            :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
+                          />
+                        </label>
+                        <div class="scene-field-row">
+                          <label>Text Overlay
+                            <input
+                              v-model="scene.onScreenText"
+                              type="text"
+                              :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
+                            >
+                          </label>
+                          <label>Linked Claim
+                            <select
+                              v-model="scene.claimIds"
+                              multiple
+                              size="2"
+                              :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
+                            >
+                              <option
+                                v-for="claim in approvedClaims"
+                                :key="claim.id"
+                                :value="claim.id"
+                              >{{ shortCode('CLM', claim.id) }} · {{ claim.text.slice(0, 70) }} (Verified)</option>
+                            </select>
+                          </label>
+                        </div>
+                        <label>Visual Suggestion (Gợi ý hình ảnh)
+                          <input
+                            v-model="scene.visualBrief"
+                            type="text"
+                            :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
+                          >
+                        </label>
+                        <label class="scene-duration-field">Thời lượng (giây)
+                          <input
+                            :value="scene.estDurationMs / 1000"
+                            type="number"
+                            min="1"
+                            max="90"
+                            :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
+                            @input="updateSceneDuration(scene, $event)"
+                          >
+                        </label>
+                      </div>
+                    </template>
+                    <template v-else>
+                      <header class="scene-collapsed-head">
+                        <div>
+                          <span class="scene-number">SCENE {{ String(index + 1).padStart(2, '0') }}</span>
+                          <h3>{{ scene.onScreenText || scene.narrationText || `Scene ${index + 1}` }}</h3>
+                        </div>
+                        <div class="scene-collapsed-meta">
+                          <span
+                            v-for="claimId in scene.claimIds"
+                            :key="claimId"
+                            class="scene-claim-status"
+                          >
+                            {{ shortCode('CLM', claimId) }} · {{ claims.find((claim) => claim.id === claimId)?.status === 'supported' ? 'Verified' : 'Pending' }}
+                          </span>
+                          <span class="scene-duration">{{ (scene.estDurationMs / 1000).toFixed(0) }}s</span>
+                          <span
+                            class="material-symbols-outlined"
+                            aria-hidden="true"
+                          >expand_more</span>
+                        </div>
+                      </header>
+                    </template>
                   </article>
-                </div>
-                <div class="editor-footer">
-                  <span>{{ draftScenes.length }} scenes · {{ (totalDuration / 1000).toFixed(1) }} giây</span>
-                  <button
-                    class="secondary"
-                    :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review' || draftScenes.length >= 10 || !approvedClaims.length"
-                    @click="addNewScene"
-                  >
-                    Thêm scene
-                  </button>
-                  <button
-                    :disabled="busy || !canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
-                    @click="saveScript"
-                  >
-                    Lưu version mới
-                  </button>
-                </div>
-                <div class="review-actions">
-                  <button
-                    v-if="selectedVersion.status === 'draft' || selectedVersion.status === 'rejected'"
-                    class="secondary"
-                    :disabled="busy || !canEdit || scriptDirty"
-                    @click="reviewVersion('submit')"
-                  >
-                    Gửi duyệt
-                  </button>
-                  <template v-if="selectedVersion.status === 'in_review'">
-                    <button
-                      :disabled="busy || !canReview || !approvalReady"
-                      @click="reviewVersion('approve')"
-                    >
-                      Duyệt kịch bản
-                    </button>
-                    <button
-                      class="danger"
-                      :disabled="busy || !canReview"
-                      @click="showRejectDialog = true"
-                    >
-                      Từ chối
-                    </button>
-                  </template>
-                  <button
-                    v-if="selectedProject.status === 'approved'"
-                    class="secondary"
-                    :disabled="busy || !canReview"
-                    @click="showAssetsDialog = true"
-                  >
-                    Chuyển sang assets
-                  </button>
                 </div>
               </div>
               <p
@@ -1384,59 +1539,59 @@ async function confirmMoveToAssets(): Promise<void> {
                 Chưa có version. Tạo kịch bản từ ít nhất một claim đã xác nhận.
               </p>
             </div>
+
             <aside
               v-if="selectedVersion"
               class="script-context"
             >
-              <section class="context-card">
-                <p class="eyebrow">
-                  SCENE PROPERTIES
-                </p>
+              <section class="context-card scene-properties">
+                <div class="context-card-head">
+                  <h2>Thuộc tính Scene {{ String((selectedScene?.orderNo ?? selectedSceneIndex + 1)).padStart(2, '0') }}</h2>
+                  <span v-if="selectedScene">{{ (selectedScene.estDurationMs / 1000).toFixed(0) }}s</span>
+                </div>
                 <template v-if="selectedScene">
-                  <h3>Scene {{ selectedScene.orderNo }}</h3>
-                  <p><strong>Thời lượng</strong><br>{{ (selectedScene.estDurationMs / 1000).toFixed(1) }} giây</p>
-                  <p><strong>Đề xuất hình ảnh</strong><br>{{ selectedScene.visualBrief || 'Chưa có đề xuất hình ảnh.' }}</p>
-                  <h4>Claim liên kết</h4>
-                  <article
-                    v-for="entry in selectedSceneClaims"
-                    :key="entry.claim.id"
-                    class="linked-claim"
+                  <div
+                    v-if="selectedSceneClaims.length"
+                    class="traceability"
                   >
-                    <p>{{ entry.claim.text }}</p>
-                    <StatusBadge
-                      kind="claim"
-                      :status="entry.claim.status"
-                    />
-                    <StatusBadge
-                      kind="risk"
-                      :status="entry.claim.riskLevel"
-                    />
-                    <div
-                      v-for="evidence in entry.evidence"
-                      :key="evidence.id"
-                      class="scene-evidence"
-                    >
-                      <blockquote>“{{ evidence.quote }}”</blockquote>
-                      <a
-                        v-if="evidence.source"
-                        :href="evidence.source.url"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >{{ evidence.source.title }}</a>
-                      <span v-else>{{ evidence.title }}</span>
+                    <div class="traceability-head">
+                      <span>Claim liên kết</span>
                       <StatusBadge
-                        v-if="evidence.source"
-                        kind="source"
-                        :status="evidence.source.credibility"
+                        kind="claim"
+                        :status="selectedSceneClaims[0].claim.status"
                       />
                     </div>
-                    <button
-                      class="secondary small"
-                      @click="selectedClaimId = entry.claim.id; activeTab = 'claims'"
+                    <article
+                      v-for="entry in selectedSceneClaims"
+                      :key="entry.claim.id"
+                      class="linked-claim"
                     >
-                      Mở claim
-                    </button>
-                  </article>
+                      <div class="linked-claim-head">
+                        <span>{{ shortCode('CLM', entry.claim.id) }}</span>
+                        <StatusBadge
+                          kind="risk"
+                          :status="entry.claim.riskLevel"
+                        />
+                      </div>
+                      <p>“{{ entry.claim.text }}”</p>
+                      <div
+                        v-for="evidence in entry.evidence"
+                        :key="evidence.id"
+                        class="scene-evidence"
+                      >
+                        <div>
+                          <span>Nguồn: {{ evidence.source?.publisher ?? evidence.title }}</span>
+                          <span> · Trust: {{ evidence.source?.credibility === 'trusted' ? 'High' : 'Unverified' }}</span>
+                        </div>
+                        <button
+                          type="button"
+                          @click="selectedClaimId = entry.claim.id; activeTab = 'claims'"
+                        >
+                          Xem nguồn
+                        </button>
+                      </div>
+                    </article>
+                  </div>
                   <p
                     v-if="!selectedScene.claimIds.length"
                     class="muted"
@@ -1451,27 +1606,84 @@ async function confirmMoveToAssets(): Promise<void> {
                   Chọn một scene để xem thuộc tính.
                 </p>
               </section>
+
               <section class="context-card approval-checklist">
-                <p class="eyebrow">
-                  APPROVAL CHECKLIST
-                </p>
-                <h3>Sẵn sàng duyệt</h3>
+                <div class="context-card-head">
+                  <h2>Kiểm tra điều kiện duyệt</h2>
+                  <span :class="{ ready: approvalReady }">{{ approvalChecks.filter((check) => check.passed).length }}/{{ approvalChecks.length }} đạt</span>
+                </div>
                 <ul>
                   <li
                     v-for="check in approvalChecks"
                     :key="check.label"
                     :class="{ passed: check.passed }"
                   >
-                    <span>{{ check.passed ? '✓' : '!' }}</span>
+                    <span class="material-symbols-outlined">{{ check.passed ? 'check_circle' : 'error' }}</span>
                     <div><strong>{{ check.label }}</strong><small>{{ check.detail }}</small></div>
                   </li>
                 </ul>
-                <p
-                  v-if="!canReview"
-                  class="permission-note"
+
+                <div
+                  v-if="canEdit"
+                  class="approval-actions"
                 >
-                  Chỉ Reviewer hoặc Owner mới có thể duyệt.
-                </p>
+                  <div>
+                    <button
+                      class="secondary"
+                      type="button"
+                      :disabled="busy || !canEdit"
+                      @click="saveScript"
+                    >
+                      Lưu bản nháp
+                    </button>
+                    <button
+                      type="button"
+                      :disabled="busy || !canEdit || !approvalReady"
+                      :title="approvalReady ? 'Gửi kịch bản để duyệt' : 'Cần đáp ứng tất cả điều kiện trước khi gửi duyệt'"
+                      @click="reviewVersion('submit')"
+                    >
+                      Gửi duyệt
+                    </button>
+                  </div>
+                  <p>Nút Gửi duyệt sẽ mở khi tất cả điều kiện đạt.</p>
+                </div>
+                <div
+                  v-else-if="canReview"
+                  class="approval-actions"
+                >
+                  <div>
+                    <button
+                      class="danger"
+                      type="button"
+                      :disabled="busy"
+                      @click="showRejectDialog = true"
+                    >
+                      Từ chối
+                    </button>
+                    <button
+                      class="success"
+                      type="button"
+                      :disabled="busy || !approvalReady"
+                      @click="reviewVersion('approve')"
+                    >
+                      Phê duyệt
+                    </button>
+                  </div>
+                  <button
+                    class="assets-action"
+                    type="button"
+                    :disabled="selectedProject.status !== 'approved' || busy"
+                    @click="showAssetsDialog = true"
+                  >
+                    Chuyển sang Assets
+                  </button>
+                </div>
+                <div
+                  v-else
+                  class="reader-notice"
+                >
+                  Chế độ chỉ xem (Reader): bạn không có quyền chỉnh sửa hoặc phê duyệt.
+                </div>
               </section>
             </aside>
           </div>
@@ -1681,93 +1893,143 @@ async function confirmMoveToAssets(): Promise<void> {
 </template>
 
 <style scoped>
-.page.content-studio { width: 100%; max-width: none; min-height: 100%; padding: 28px clamp(16px, 2.4vw, 36px); background: #f8fafc; }
-.workspace-heading { align-items: flex-start; margin-bottom: 18px; }
-.workspace-heading p:last-child { color: #667085; }
-.workspace-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
-.role-label { color: #667085; font-size: .82rem; }
-.workflow-overview { display: grid; gap: 12px; margin-bottom: 16px; padding: 18px 20px; }
-.workflow-project-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.workflow-project-heading h2 { margin: 5px 0; font-size: 1.12rem; }
-.workflow-project-heading p { margin: 4px 0; }
-.studio-grid { display: grid; grid-template-columns: minmax(230px, 270px) minmax(0, 1fr); gap: 18px; align-items: start; }
-.studio-sidebar, .studio-main { display: grid; gap: 14px; min-width: 0; }
-.studio-sidebar { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
-.studio-sidebar .card, .studio-main > .card { padding: 20px; }
-.project-board { display: grid; align-content: start; gap: 10px; }
-.project-board-heading, .project-choice-top, .version-choice-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.project-board-heading h2 { margin: 4px 0 0; }
-.project-board-heading h2 span { color: #8290a5; font-size: .8rem; }
-.project-choice { display: grid; justify-items: stretch; gap: 7px; width: 100%; padding: 12px; color: #26344e; background: #fff; border: 1px solid #e5e9f0; border-radius: 9px; text-align: left; }
-.project-choice:hover { border-color: #aab8ef; }
-.project-choice.active { border-color: #596bd8; background: #f2f4ff; box-shadow: 0 0 0 2px rgb(89 107 216 / 8%); }
-.project-choice strong { overflow-wrap: anywhere; font-size: .9rem; }
-.project-choice small, .muted, .project-updated { color: #667085; }
-.project-choice small { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.project-choice .project-updated { font-size: .72rem; }
-.project-choice :deep(.status-badge) { font-size: .66rem; }
-.workflow-tabs { display: flex; gap: 4px; overflow-x: auto; padding: 5px; border: 1px solid #e4e8f0; border-radius: 10px; background: #fff; }
-.workflow-tabs button { flex: 0 0 auto; gap: 7px; padding: 9px 12px; color: #667085; background: transparent; border-radius: 7px; font-size: .83rem; }
-.workflow-tabs button.active { color: #3549ad; background: #eef1ff; }
-.workflow-tabs button span { display: inline-grid; place-items: center; min-width: 20px; min-height: 20px; border-radius: 99px; color: #5d687a; background: #edf0f5; font-size: .7rem; }
-.section-heading, .scene-title, .editor-footer, .review-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.page.content-studio { display: grid; grid-template-columns: 276px minmax(0, 1fr); align-items: start; width: 100%; max-width: none; min-height: calc(100vh - 56px); margin: 0; padding: 0; background: #f8fafc; }
+.project-sidebar { position: sticky; top: 56px; display: flex; flex-direction: column; min-width: 0; height: calc(100vh - 56px); border-right: 1px solid #e2e8f0; background: #f8fafc; }
+.sidebar-head { display: grid; gap: 8px; padding: 12px; border-bottom: 1px solid #e2e8f0; background: #fff; }
+.sidebar-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sidebar-title-row h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.new-project { min-height: 0; gap: 4px; padding: 4px 8px; border-radius: 8px; font-size: 12px; line-height: 14px; letter-spacing: .2px; }
+.search-field { position: relative; }
+.search-field > .material-symbols-outlined { position: absolute; top: 50%; left: 10px; color: #64748b; pointer-events: none; transform: translateY(-50%); }
+.search-field input, .sidebar-head select { min-height: 0; padding: 6px 8px; border-radius: 8px; background: #f8fafc; font-size: 12px; line-height: 18px; }
+.search-field input { padding-left: 32px; }
+.sidebar-body { display: flex; flex: 1; flex-direction: column; gap: 4px; padding: 8px; overflow: auto; }
+.idea-form { gap: 10px; margin-bottom: 4px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; }
+.idea-form h3 { margin: 0; font-size: 14px; line-height: 20px; }
+.project-card { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 8px; width: 100%; min-height: 0; padding: 12px; color: #0f172a; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; box-shadow: 0 1px 2px rgb(15 23 42 / 4%); text-align: left; font-weight: 400; }
+.project-card:hover:not(:disabled) { color: #0f172a; background: #fff; border-color: #c7d2fe; }
+.project-card.active, .project-card.active:hover:not(:disabled) { border-color: #4f46e5; }
+.project-card strong { overflow-wrap: anywhere; font-size: 14px; line-height: 20px; font-weight: 600; }
+.project-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.project-card-meta small { color: #475569; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.progress-track { display: block; width: 100%; height: 6px; overflow: hidden; border-radius: 999px; background: #f1f5f9; }
+.progress-fill { display: block; height: 100%; border-radius: 999px; background: #4f46e5; }
+.workspace { display: flex; flex-direction: column; min-width: 0; background: #f8fafc; }
+.workspace-header { position: sticky; top: 56px; z-index: 20; padding: 16px 24px 0; border-bottom: 1px solid #e2e8f0; background: #fff; }
+.header-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.header-meta { display: grid; gap: 4px; min-width: 0; }
+.header-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mono-code { color: #475569; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; font-weight: 500; overflow-wrap: anywhere; }
+.mono-primary { color: #4f46e5; }
+.pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: .2px; line-height: 14px; white-space: nowrap; }
+.pill-neutral { color: #1e293b; background: #f1f5f9; }
+.workspace-header h1 { margin: 0; font-size: 22px; line-height: 28px; letter-spacing: -.3px; font-weight: 600; }
+.header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.role-label { color: #475569; font-size: 12px; }
+.workflow-tabs { display: flex; align-items: center; gap: 24px; overflow-x: auto; }
+.workflow-tabs button { flex: 0 0 auto; gap: 4px; min-height: 0; padding: 0 0 12px; color: #475569; background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font-size: 13px; line-height: 18px; font-weight: 500; white-space: nowrap; }
+.workflow-tabs button:hover:not(:disabled) { color: #0f172a; background: transparent; }
+.workflow-tabs button.active, .workflow-tabs button.active:hover:not(:disabled) { color: #4f46e5; border-bottom-color: #4f46e5; }
+.workspace-alert { margin: 16px 16px 0; }
+.workspace-panels { display: grid; gap: 16px; min-width: 0; }
+.workspace-panels > .card { margin: 16px; padding: 20px; }
+.panel { display: grid; gap: 16px; min-width: 0; padding: 24px; }
+.panel-claims { padding: 16px; }
+.surface { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
+.surface h2, .surface h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.surface-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hint { margin: 0; color: #475569; font-size: 12px; line-height: 18px; }
+.panel-split { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.panel-split > :first-child { grid-column: span 5; }
+.panel-split > :last-child { grid-column: span 7; }
+.mono-field { padding: 8px; background: #f8fafc; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; font-weight: 500; }
+.start-research { align-self: flex-start; padding: 8px 16px; border-radius: 8px; font-size: 13px; line-height: 18px; }
+.library { gap: 0; padding: 0; overflow: hidden; }
+.library-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border-bottom: 1px solid #e2e8f0; }
+.library-search { width: min(320px, 100%); }
+.library-search input { min-height: 0; padding: 6px 8px 6px 32px; background: #f8fafc; font-size: 12px; line-height: 18px; }
+.library-empty { padding: 12px; }
+.table-wrap { overflow-x: auto; }
+.source-table { width: 100%; border-collapse: collapse; text-align: left; }
+.source-table th { padding: 12px; color: #475569; background: #f8fafc; border-bottom: 1px solid #e2e8f0; font-size: 12px; font-weight: 600; letter-spacing: .2px; line-height: 14px; white-space: nowrap; }
+.source-table td { padding: 12px; color: #475569; border-top: 1px solid #e2e8f0; font-size: 13px; line-height: 20px; }
+.source-table tbody tr:first-child td { border-top: 0; }
+.source-table tbody tr { cursor: pointer; }
+.source-table tbody tr:hover, .source-table tbody tr:focus-visible { background: #f8fafc; }
+.source-table tbody tr.active { background: rgb(238 242 255 / 50%); }
+.source-table td.source-title { min-width: 220px; color: #0f172a; font-size: 14px; font-weight: 600; }
+.source-link-row, .source-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.source-link-row { justify-content: space-between; }
+.source-detail h3 { margin-top: 4px; }
+.source-claim-action { align-self: flex-start; }
+.claim-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.metric { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
+.metric span { color: #475569; font-size: 13px; line-height: 18px; font-weight: 500; }
+.metric strong { color: #0f172a; font-size: 22px; line-height: 28px; letter-spacing: -.3px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.metric-success span, .metric-success strong { color: #15803d; }
+.metric-warning span, .metric-warning strong { color: #b45309; }
+.metric-error span, .metric-error strong { color: #b91c1c; }
+.claim-list-column { padding: 12px; }
+.claim-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.claim-filters input { flex: 1; min-width: 120px; }
+.claim-filters input, .claim-filters select { width: auto; min-height: 0; padding: 8px; border-radius: 8px; background: #f8fafc; font-size: 12px; line-height: 18px; }
+.claim-filters input { width: 0; }
+.claim-add-toggle { align-self: flex-start; }
+.claim-create-form { padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
+.claim-list { display: grid; gap: 8px; }
+.claim-choice { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; min-height: 0; padding: 12px; color: #0f172a; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; text-align: left; font-weight: 400; }
+.claim-choice:hover:not(:disabled) { color: #0f172a; background: #f8fafc; }
+.claim-choice.active, .claim-choice.active:hover:not(:disabled) { background: rgb(238 242 255 / 40%); border-color: #4f46e5; }
+.claim-choice strong { overflow-wrap: anywhere; font-size: 14px; line-height: 20px; font-weight: 600; }
+.claim-choice small { color: #475569; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.claim-choice-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
+.claim-choice-top .mono-code { white-space: nowrap; }
+.claim-choice-status, .claim-detail-chips, .claim-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.create-script { align-self: stretch; margin-top: 4px; }
+.claim-detail { gap: 16px; padding: 24px; }
+.claim-detail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
+.claim-detail-chips { gap: 8px; }
+.mono-chip { padding: 4px 8px; color: #4f46e5; background: #eef2ff; border-radius: 6px; }
+.claim-actions { gap: 8px; }
+.btn-reject, .btn-verify { padding: 8px 12px; border-radius: 8px; font-size: 13px; line-height: 18px; }
+.btn-reject { color: #7f1d1d; background: #fee2e2; }
+.btn-reject:hover:not(:disabled) { color: #fff; background: #b91c1c; }
+.btn-verify, .btn-verify:hover:not(:disabled) { color: #fff; background: #15803d; }
+.btn-verify:hover:not(:disabled) { opacity: .95; }
+.trace-path { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
+.trace-chip { padding: 2px 8px; color: #0f172a; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; font-weight: 500; }
+.trace-chip.trace-claim { color: #3730a3; background: #eef2ff; border-color: transparent; }
+.trace-chip.trace-label, .trace-chip.trace-trust { font-family: inherit; font-weight: 600; letter-spacing: .2px; line-height: 14px; }
+.trace-chip.trace-trust { color: #14532d; background: #dcfce7; border-color: transparent; }
+.trace-arrow { color: #64748b; }
+.detail-field { display: grid; gap: 4px; }
+.field-label { color: #475569; font-size: 12px; line-height: 14px; font-weight: 600; letter-spacing: .2px; }
+.claim-text { margin: 0; overflow-wrap: anywhere; font-size: 16px; line-height: 22px; letter-spacing: -.15px; font-weight: 600; }
+.exact-quote { max-height: none; margin: 0; padding: 12px; overflow: visible; color: #0f172a; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 13px; line-height: 20px; font-style: italic; }
+.source-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; }
+.source-card-copy { display: grid; gap: 4px; min-width: 0; }
+.source-card-copy strong { font-size: 14px; line-height: 20px; font-weight: 600; }
+.claim-detail-empty { padding: 24px; }
+.section-heading, .scene-title, .editor-footer, .review-actions, .version-choice-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .section-heading { margin-bottom: 14px; }
 .section-heading h2 { margin: 4px 0; }
 .section-heading h3 { margin: 0; }
 .full-width { grid-column: 1 / -1; }
-.top-gap { margin-top: 14px; }
-.source-list, .scene-list { display: grid; gap: 10px; margin-top: 14px; }
-.source-list { gap: 0; overflow: hidden; border: 1px solid #e5e9f0; border-radius: 10px; background: #fff; }
-.source-table-head, .source-item summary { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(80px, .6fr) minmax(100px, auto); align-items: center; gap: 12px; padding: 11px 13px; }
-.source-table-head { color: #788397; background: #f6f8fc; font-size: .7rem; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; }
-.source-item, .scene-editor, .evidence-card, .context-card { min-width: 0; border: 1px solid #e5e9f0; border-radius: 10px; padding: 14px; background: white; }
-.source-item { border-width: 1px 0 0; border-radius: 0; padding: 0; }
-.source-item summary { cursor: pointer; font-weight: 500; list-style: none; }
-.source-item summary::-webkit-details-marker { display: none; }
-.source-item summary strong, .source-item summary span { min-width: 0; overflow-wrap: anywhere; }
-.source-item summary strong { font-weight: 650; }
-.source-item > p, .source-item > blockquote, .source-item > button { margin-left: 13px; margin-right: 13px; }
-.source-item a, .source-detail-drawer a, .evidence-card a { color: #3451bc; overflow-wrap: anywhere; }
-.source-item :deep(.status-badge) { margin: 5px 0; }
+.scene-list { display: grid; gap: 10px; margin-top: 14px; }
+.scene-editor, .context-card { min-width: 0; border: 1px solid #e5e9f0; border-radius: 10px; padding: 14px; background: white; }
+.source-detail a { color: #3451bc; overflow-wrap: anywhere; }
 blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #aab8ef; color: #52617b; max-height: 180px; overflow: auto; overflow-wrap: anywhere; }
-.task-monitor, .source-detail-drawer { margin-top: 18px; padding: 16px; border: 1px solid #e5e9f0; border-radius: 10px; background: #fafbfe; }
-.task-monitor .section-heading { margin-bottom: 8px; }
-.task-monitor .section-heading h3 { margin-top: 5px; }
-.library-search { margin-top: 18px; }
-.active-job-line { display: flex; align-items: center; gap: 8px; color: #3448ab; font-weight: 650; }
+.muted { color: #667085; }
 .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #4c63d2; box-shadow: 0 0 0 4px #e6eaff; }
-.job-list, .approval-checklist ul, .evidence-list { display: grid; gap: 8px; margin: 10px 0; padding: 0; list-style: none; }
-.job-list li { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 10px 0; border-bottom: 1px solid #e9edf4; }
-.job-list li:last-child { border-bottom: 0; }
+.job-list, .approval-checklist ul, .evidence-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.approval-checklist ul { margin: 10px 0; }
+.job-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
 .job-list li div { display: grid; gap: 4px; min-width: 0; }
-.job-list small, .job-error { color: #667085; overflow-wrap: anywhere; }
-.job-list .job-error { color: #a32626; }
-.source-detail-drawer { border-color: #dce3f4; background: #fff; }
-.source-detail-drawer h3 { overflow-wrap: anywhere; }
-.source-detail-drawer .evidence-list li { padding: 9px; border-radius: 7px; background: #f6f8fc; }
-.claim-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
-.claim-stats div { display: grid; gap: 4px; padding: 12px; border: 1px solid #e8ebf2; border-radius: 9px; background: #fafbfe; }
-.claim-stats strong { color: #2c3e93; font-size: 1.35rem; }
-.claim-stats span { color: #667085; font-size: .76rem; }
-.claim-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, .85fr); gap: 16px; margin-top: 16px; align-items: start; }
-.claim-list-column { display: grid; gap: 9px; min-width: 0; }
-.claim-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, .5fr); gap: 9px; }
-.claim-create-form { margin-bottom: 5px; padding: 14px; border: 1px solid #e6eaf2; border-radius: 9px; background: #fafbfe; }
-.claim-choice { display: grid; gap: 9px; padding: 12px; border: 1px solid #e5e9f0; border-radius: 9px; background: #fff; }
-.claim-choice.active { border-color: #6273d4; box-shadow: 0 0 0 2px rgb(89 107 216 / 8%); }
-.claim-select { display: grid; justify-items: start; gap: 8px; padding: 0; color: #25304a; background: transparent; text-align: left; }
-.claim-select strong { line-height: 1.45; overflow-wrap: anywhere; }
-.claim-select small { color: #667085; }
-.claim-choice-status, .claim-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.claim-detail { position: sticky; top: 12px; min-width: 0; padding: 16px; border: 1px solid #e5e9f0; border-radius: 10px; background: #fafbfe; }
-.claim-detail h3, .claim-id { overflow-wrap: anywhere; }
-.claim-detail h3 { margin: 7px 0; font-size: 1rem; line-height: 1.5; }
-.claim-detail h4 { margin: 20px 0 8px; }
-.claim-id { color: #7a8597; font-size: .7rem; }
-.evidence-card { display: grid; gap: 6px; margin-top: 8px; padding: 12px; overflow-wrap: anywhere; }
-.evidence-card blockquote { margin: 4px 0; }
+.job-list small, .job-error { color: #475569; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.job-list .job-error { color: #b91c1c; }
+.evidence-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px; border-radius: 8px; background: #f8fafc; font-size: 13px; }
 .scene-editor { display: grid; gap: 12px; }
-.scene-editor.selected { border-color: #6879d8; box-shadow: 0 0 0 2px rgb(89 107 216 / 8%); }
+.scene-editor.selected { border-color: #4f46e5; box-shadow: 0 0 0 2px rgb(79 70 229 / 8%); }
 .scene-evidence { display: grid; gap: 4px; padding: 8px; border-radius: 7px; background: #f6f8fc; font-size: .76rem; overflow-wrap: anywhere; }
 .scene-evidence blockquote { margin: 0; }
 .scene-title h3 { margin: 0; }
@@ -1776,12 +2038,12 @@ blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #aab8ef;
 .version-history { position: sticky; top: 12px; }
 .version-history .section-heading { margin: 0; }
 .version-choice { display: grid; gap: 6px; width: 100%; padding: 10px; color: #25304a; background: #fff; border: 1px solid #e5e9f0; border-radius: 9px; text-align: left; }
-.version-choice.active { border-color: #6475d6; background: #f3f5ff; }
+.version-choice.active { border-color: #4f46e5; background: #eef2ff; }
 .version-choice small { color: #667085; }
 .script-editor-column { min-width: 0; }
 .script-title-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
 .script-summary { display: grid; grid-template-columns: auto auto; gap: 2px 7px; align-items: center; padding: 10px; border-radius: 8px; background: #f5f6fa; }
-.script-summary strong { color: #3448ab; text-align: right; }
+.script-summary strong { color: #3730a3; text-align: right; }
 .script-summary span { color: #667085; font-size: .75rem; }
 .context-card h3 { margin: 6px 0 12px; }
 .context-card h4 { margin: 14px 0 8px; }
@@ -1789,7 +2051,7 @@ blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #aab8ef;
 .linked-claim p { margin: 0; font-size: .82rem; overflow-wrap: anywhere; }
 .approval-checklist ul { margin: 12px 0 0; }
 .approval-checklist li { display: flex; gap: 9px; align-items: flex-start; padding: 8px; border-radius: 8px; background: #fff5e4; color: #87570a; }
-.approval-checklist li.passed { color: #13734d; background: #eaf7ef; }
+.approval-checklist li.passed { color: #166534; background: #dcfce7; }
 .approval-checklist li > span { display: grid; place-items: center; flex: 0 0 20px; height: 20px; border-radius: 50%; background: rgb(255 255 255 / 75%); font-weight: 800; }
 .approval-checklist li div { display: grid; gap: 3px; }
 .approval-checklist li strong { font-size: .75rem; }
@@ -1805,45 +2067,148 @@ blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #aab8ef;
 .modal-actions { display: flex; justify-content: flex-end; gap: 9px; flex-wrap: wrap; margin-top: 18px; }
 .icon-button { min-width: 34px; min-height: 34px; padding: 5px 10px; color: #475467; background: #f1f3f7; font-size: 1.15rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-.studio-main button:focus-visible, .studio-sidebar button:focus-visible { outline: 3px solid #9db5ff; outline-offset: 2px; }
+.workspace-panels button:focus-visible, .project-sidebar button:focus-visible { outline: 3px solid #9db5ff; outline-offset: 2px; }
 @media (max-width: 1250px) {
   .script-layout { grid-template-columns: minmax(145px, 180px) minmax(0, 1fr); }
   .script-context { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media (max-width: 1100px) {
+  .panel-split { grid-template-columns: minmax(0, 1fr); }
+  .panel-split > :first-child, .panel-split > :last-child { grid-column: auto; }
+  .claim-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 950px) {
-  .studio-grid { grid-template-columns: 220px minmax(0, 1fr); }
-  .claim-layout { grid-template-columns: 1fr; }
-  .claim-detail, .version-history { position: static; }
+  .version-history { position: static; }
 }
 @media (max-width: 760px) {
-  .page.content-studio { padding: 20px 14px; overflow-x: clip; }
-  .workspace-heading { flex-direction: column; }
-  .workspace-actions { width: 100%; justify-content: flex-start; }
-  .workflow-project-heading { flex-direction: column; }
-  .studio-grid { grid-template-columns: minmax(0, 1fr); }
-  .studio-sidebar { position: static; max-height: none; overflow: visible; }
-  .project-board { max-height: 340px; overflow: auto; }
-  .project-choice-top { align-items: flex-start; }
+  .page.content-studio { grid-template-columns: minmax(0, 1fr); overflow-x: clip; }
+  .project-sidebar { position: static; height: auto; max-height: 360px; border-right: 0; border-bottom: 1px solid #e2e8f0; }
+  .workspace-header { position: static; padding: 16px 14px 0; }
+  .panel { padding: 16px 14px; }
+  .workspace-panels > .card { margin: 14px; }
   .script-layout { grid-template-columns: minmax(0, 1fr); }
   .version-history { grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); }
   .version-history .section-heading { grid-column: 1 / -1; }
   .script-context { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
   .script-title-row { grid-template-columns: 1fr; }
-  .claim-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .claim-filters { grid-template-columns: 1fr; }
   .editor-footer, .review-actions { align-items: stretch; }
   .review-actions button { flex: 1 1 auto; }
-  .job-list li { align-items: flex-start; }
-  .source-table-head { display: none; }
-  .source-item summary { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
-  .source-item summary strong { grid-column: 1 / -1; }
-  .source-item summary span:nth-child(2)::before { content: "Nhà xuất bản: "; color: #667085; font-weight: 500; }
-  .source-item summary span:nth-child(3)::before { content: "Loại: "; color: #667085; font-weight: 500; }
+  .claim-detail { padding: 16px; }
 }
 @media (max-width: 420px) {
-  .studio-sidebar .card, .studio-main > .card { padding: 15px; }
-  .workspace-actions button { flex: 1 1 auto; }
-  .claim-choice-status { align-items: flex-start; }
+  .workspace-panels > .card { padding: 15px; }
+  .claim-metrics { grid-template-columns: minmax(0, 1fr); }
+  .claim-actions button { flex: 1 1 100%; }
   .modal-actions button { flex: 1 1 100%; }
+}
+
+.script-target { color: #475569; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.ai-script-button { color: #0f172a; }
+.ai-script-button .material-symbols-outlined { color: #4f46e5; }
+
+.idea-panel { width: 100%; max-width: 960px; padding: 24px; }
+.idea-card { display: grid; gap: 16px; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
+.idea-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
+.idea-card-head h2 { margin: 0 0 4px; font-size: 16px; line-height: 22px; }
+.idea-card-head p { margin: 0; color: #475569; font-size: 12px; line-height: 18px; }
+.idea-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.idea-form-grid label { display: grid; gap: 4px; color: #0f172a; font-size: 13px; line-height: 18px; font-weight: 500; }
+.idea-form-grid input, .idea-form-grid select, .idea-form-grid textarea { background: #fff; }
+.idea-full { grid-column: 1 / -1; }
+.idea-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
+
+.script-panel { min-width: 0; padding: 16px; }
+.script-layout { display: grid; grid-template-columns: 180px minmax(360px, 6fr) minmax(280px, 4fr); gap: 16px; align-items: start; }
+.script-layout .surface { display: grid; }
+.version-history { position: sticky; top: 224px; min-width: 0; gap: 8px; padding: 12px; }
+.version-history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.version-history-head h2 { margin: 0; font-size: 14px; line-height: 20px; }
+.version-history-head .icon-button { min-width: 28px; min-height: 28px; padding: 4px; background: transparent; }
+.version-choice { display: grid; align-items: stretch; gap: 4px; width: 100%; min-height: 0; padding: 8px; color: #0f172a; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; text-align: left; font-weight: 400; }
+.version-choice:hover:not(:disabled) { color: #0f172a; background: #f8fafc; }
+.version-choice.active, .version-choice.active:hover:not(:disabled) { background: #eef2ff; border-color: rgb(79 70 229 / 40%); }
+.version-choice-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; }
+.version-choice small { color: #475569; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.script-editor-column { min-width: 0; }
+.script-edit-form { display: grid; gap: 16px; }
+.script-meta-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
+.script-meta-bar strong { display: block; font-size: 14px; line-height: 20px; }
+.script-metrics { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 2px; color: #15803d; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.script-metrics .invalid { color: #b45309; }
+.script-meta-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.script-meta-actions button { flex: 0 0 auto; white-space: nowrap; }
+.script-meta-actions .secondary { color: #0f172a; }
+.scene-list { display: grid; gap: 12px; }
+.scene-editor { display: grid; gap: 16px; min-width: 0; padding: 16px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; cursor: pointer; box-shadow: none; }
+.scene-editor.selected { border-color: #4f46e5; box-shadow: 0 1px 2px rgb(15 23 42 / 4%); }
+.scene-editor-head, .scene-collapsed-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.scene-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.scene-title h3, .scene-collapsed-head h3 { overflow: hidden; margin: 0; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
+.scene-number { flex: 0 0 auto; padding: 2px 8px; color: #3730a3; background: #eef2ff; border-radius: 6px; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; }
+.scene-actions { display: flex; align-items: center; gap: 8px; }
+.scene-duration { color: #475569; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.icon-delete { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; padding: 4px; background: transparent; color: #475569; }
+.icon-delete:hover:not(:disabled) { background: #fee2e2; color: #b91c1c; }
+.scene-fields { display: grid; gap: 12px; }
+.scene-fields label { display: grid; gap: 4px; color: #475569; font-size: 12px; line-height: 14px; font-weight: 600; letter-spacing: .2px; }
+.scene-fields input, .scene-fields textarea, .scene-fields select { background: #f8fafc; border: 1px solid #e2e8f0; font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: 0; }
+.scene-field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.scene-duration-field { max-width: 180px; }
+.scene-collapsed-head { min-width: 0; }
+.scene-collapsed-head > div:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.scene-collapsed-head .scene-number { color: #475569; background: #f1f5f9; }
+.scene-collapsed-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.scene-claim-status { padding: 2px 8px; color: #14532d; background: #dcfce7; border-radius: 999px; font-size: 12px; line-height: 14px; font-weight: 600; }
+.scene-editor:not(.selected) .scene-collapsed-meta .scene-claim-status:first-of-type { color: #78350f; background: #fef3c7; }
+.script-context { display: grid; gap: 16px; min-width: 0; }
+.context-card { display: grid; gap: 12px; min-width: 0; padding: 16px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
+.context-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0; }
+.context-card-head h2 { margin: 0; font-size: 14px; line-height: 20px; }
+.context-card-head > span { color: #475569; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.traceability { display: grid; gap: 8px; }
+.traceability-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #475569; font-size: 12px; font-weight: 600; }
+.linked-claim { display: grid; gap: 8px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
+.linked-claim-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #4f46e5; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; }
+.linked-claim p { margin: 0; color: #0f172a; font-size: 12px; line-height: 18px; }
+.scene-evidence { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px solid #e2e8f0; color: #475569; font-size: 12px; line-height: 18px; }
+.scene-evidence button { min-height: 0; padding: 0; color: #4f46e5; background: transparent; border: 0; font-size: 12px; }
+.scene-evidence button:hover:not(:disabled) { background: transparent; text-decoration: underline; }
+.approval-checklist ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.approval-checklist li { display: flex; align-items: flex-start; gap: 8px; padding: 8px; color: #b45309; background: #fff8e1; border: 1px solid #fde68a; border-radius: 8px; }
+.approval-checklist li.passed { color: #166534; background: #fff; border-color: transparent; }
+.approval-checklist li .material-symbols-outlined { flex: 0 0 18px; width: 18px; height: 18px; margin-top: 1px; font-size: 18px; }
+.approval-checklist li div { display: grid; gap: 2px; }
+.approval-checklist li strong { font-size: 13px; line-height: 18px; }
+.approval-checklist li small { color: #475569; font-size: 12px; line-height: 18px; }
+.approval-checklist li:not(.passed) small { color: #78350f; }
+.context-card-head > span.ready { color: #15803d; }
+.approval-actions { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid #e2e8f0; }
+.approval-actions > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.approval-actions button { flex: 1 1 120px; }
+.approval-actions p { margin: 0; color: #475569; text-align: center; font-size: 12px; line-height: 18px; }
+.approval-actions button.success { background: #15803d; }
+.approval-actions button.assets-action { width: 100%; opacity: .45; }
+.reader-notice { padding: 8px; color: #475569; background: #f1f5f9; border-radius: 8px; text-align: center; font-size: 12px; line-height: 18px; }
+
+@media (max-width: 1250px) {
+  .script-layout { grid-template-columns: 170px minmax(320px, 1fr) 280px; }
+}
+@media (max-width: 1100px) {
+  .script-layout { grid-template-columns: 170px minmax(0, 1fr); }
+  .script-context { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .idea-panel { padding: 16px 14px; }
+  .idea-card { padding: 16px; }
+  .idea-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .idea-full, .idea-actions { grid-column: auto; }
+  .script-panel { padding: 16px 14px; }
+  .script-layout { grid-template-columns: minmax(0, 1fr); }
+  .version-history { position: static; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  .version-history-head { grid-column: 1 / -1; }
+  .script-context { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
+  .scene-field-row { grid-template-columns: minmax(0, 1fr); }
+  .scene-collapsed-head { align-items: flex-start; }
+  .scene-collapsed-meta { max-width: 180px; }
 }
 </style>

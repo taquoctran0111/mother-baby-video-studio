@@ -39,6 +39,10 @@ const currentVersion = computed(() => versions.value.find(
 ) ?? versions.value.find((version) => version.status === 'approved') ?? null)
 const scenes = computed(() => currentVersion.value?.scenes ?? [])
 const readyForGeneration = computed(() => project.value?.status === 'assets')
+const approvedImages = computed(() => assets.value.filter((asset) => asset.type === 'image' && asset.status === 'approved').length)
+const approvedAudio = computed(() => assets.value.filter((asset) => asset.type === 'audio' && asset.status === 'approved').length)
+const subtitleCount = computed(() => tracks.value.length)
+const readySceneCount = computed(() => scenes.value.filter((scene) => sceneReady(scene)).length)
 let pollTimer: number | undefined
 
 onMounted(async () => {
@@ -158,6 +162,12 @@ function sceneAssets(scene: Scene, kind: Asset['type']): Asset[] {
   return assets.value
     .filter((asset) => asset.sceneId === scene.id && asset.type === kind)
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+}
+
+function sceneReady(scene: Scene): boolean {
+  const approvedAudio = sceneAssets(scene, 'audio').find((asset) => asset.status === 'approved')
+  return sceneAssets(scene, 'image').some((asset) => asset.status === 'approved')
+    && Boolean(approvedAudio && tracks.value.some((track) => track.audioAssetId === approvedAudio.id))
 }
 
 function sceneJob(scene: Scene, kind: AssetJob['type']): AssetJob | undefined {
@@ -328,6 +338,36 @@ function formatCost(record: ProviderUsage): string {
         {{ notice }}
       </p>
       <section
+        v-if="scenes.length"
+        class="asset-overview card"
+      >
+        <div class="asset-overview-stats">
+          <div><span>Total Scenes</span><strong>{{ scenes.length }}</strong></div>
+          <div><span>Image Approved</span><strong>{{ approvedImages }} / {{ scenes.length }}</strong></div>
+          <div><span>Audio Approved</span><strong>{{ approvedAudio }} / {{ scenes.length }}</strong></div>
+          <div><span>Subtitle Available</span><strong>{{ subtitleCount }} / {{ scenes.length }}</strong></div>
+          <div class="asset-stat-primary">
+            <span>Scenes Ready for Video</span><strong>{{ readySceneCount }} / {{ scenes.length }}</strong>
+          </div>
+        </div>
+        <div class="asset-progress">
+          <div><span>Tiến độ hoàn thiện tài nguyên</span><strong>{{ Math.round(readySceneCount / scenes.length * 100) }}%</strong></div>
+          <span class="progress-track"><span :style="{ width: `${readySceneCount / scenes.length * 100}%` }" /></span>
+        </div>
+        <nav
+          class="asset-scene-jump"
+          aria-label="Chọn nhanh scene"
+        >
+          <span>Chọn nhanh Scene:</span>
+          <a
+            v-for="scene in scenes"
+            :key="scene.id"
+            :href="`#asset-scene-${scene.id}`"
+            :class="{ 'scene-ready': sceneReady(scene) }"
+          >{{ String(scene.orderNo).padStart(2, '0') }} · {{ sceneReady(scene) ? 'Ready' : 'Pending' }}</a>
+        </nav>
+      </section>
+      <section
         v-if="project.status === 'approved'"
         class="card asset-stage-callout"
       >
@@ -391,6 +431,7 @@ function formatCost(record: ProviderUsage): string {
       <section class="asset-scene-list">
         <article
           v-for="scene in scenes"
+          :id="`asset-scene-${scene.id}`"
           :key="scene.id"
           class="card asset-scene"
         >
