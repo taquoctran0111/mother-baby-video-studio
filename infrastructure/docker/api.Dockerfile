@@ -3,8 +3,16 @@ FROM python:3.11-slim
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nodejs npm \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY apps/api/pyproject.toml apps/api/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+
+COPY package.json pnpm-lock.yaml ./
+COPY apps/api/scripts ./scripts
+RUN npm install --omit=dev --ignore-scripts
 
 COPY apps/api/app ./app
 COPY apps/api/alembic.ini apps/api/alembic.ini

@@ -45,6 +45,8 @@ class VideoService:
         project = await self.session.scalar(query.with_for_update() if lock else query)
         if project is None:
             raise ChannelNotFound
+        if lock and project.deleted_at is not None:
+            raise Conflict("Deleted projects are read-only")
         return project
 
     async def spec(

@@ -25,6 +25,9 @@ class Base(DeclarativeBase):
 
 
 class TimestampMixin:
+    # Fetch server-generated timestamps on write; async sessions cannot lazy-load them later.
+    __mapper_args__ = {"eager_defaults": True}
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
@@ -266,6 +269,10 @@ class Project(TimestampMixin, Base):
             name="ck_projects_status",
         ),
         CheckConstraint("target_duration_sec BETWEEN 60 AND 90", name="ck_project_duration"),
+        CheckConstraint(
+            "creation_mode IN ('manual', 'auto')",
+            name="ck_projects_creation_mode",
+        ),
         ForeignKeyConstraint(
             ["channel_id", "current_script_version_id"],
             ["script_versions.channel_id", "script_versions.id"],
@@ -287,12 +294,16 @@ class Project(TimestampMixin, Base):
     title: Mapped[str] = mapped_column(String(240), nullable=False)
     topic: Mapped[str] = mapped_column(Text, nullable=False)
     idea: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    creation_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="manual"
+    )
     status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="idea")
     target_duration_sec: Mapped[int] = mapped_column(nullable=False, server_default="60")
     current_script_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AiJob(Base):
@@ -307,7 +318,8 @@ class AiJob(Base):
             name="fk_ai_jobs_project_same_channel",
         ),
         CheckConstraint(
-            "type IN ('research', 'script', 'image', 'tts', 'subtitle')", name="ck_ai_jobs_type"
+            "type IN ('research', 'script', 'pipeline', 'image', 'tts', 'subtitle')",
+            name="ck_ai_jobs_type",
         ),
         CheckConstraint(
             "status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')",

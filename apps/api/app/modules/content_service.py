@@ -1,3 +1,5 @@
+import re
+import unicodedata
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -11,6 +13,7 @@ from app.core.models import (
     ClaimSource,
     Project,
     ProjectStatusHistory,
+    RenderJob,
     Scene,
     ScriptVersion,
     Source,
@@ -24,6 +27,37 @@ from app.modules.content_schemas import (
     ProjectUpdate,
     ScriptVersionCreate,
 )
+
+
+def normalize_source_quote(value: str) -> str:
+    normalized = unicodedata.normalize("NFC", value)
+    return re.sub(r"\s+", " ", normalized).strip().casefold()
+
+
+def source_contains_quote(source: Source, quote: str) -> bool:
+    normalized_quote = normalize_source_quote(quote)
+    if not normalized_quote:
+        return False
+
+    excerpt = getattr(source, "excerpt", "")
+    if normalized_quote in normalize_source_quote(excerpt if isinstance(excerpt, str) else ""):
+        return True
+
+    metadata = getattr(source, "metadata_json", {})
+    if not isinstance(metadata, dict):
+        return False
+    cleaned_article = metadata.get("cleanedArticle")
+    if not isinstance(cleaned_article, dict):
+        return False
+    paragraphs = cleaned_article.get("paragraphs")
+    if not isinstance(paragraphs, list):
+        return False
+    return any(
+        isinstance(paragraph, dict)
+        and isinstance(paragraph.get("text"), str)
+        and normalized_quote in normalize_source_quote(paragraph["text"])
+        for paragraph in paragraphs
+    )
 
 
 class ContentService:
@@ -52,6 +86,9 @@ class ContentService:
         project = await self.session.scalar(statement)
         if project is None:
             raise ChannelNotFound
+        # Every mutation locks the project first, so this keeps deleted projects read-only.
+        if lock and project.deleted_at is not None:
+            raise Conflict("Deleted projects are read-only")
         return project
 
     async def list_projects(self) -> list[Project]:
@@ -98,9 +135,29 @@ class ContentService:
 
     async def delete_project(self, project_id: UUID) -> None:
         await self.authorize("editor")
+        # Checked before locking too: a running pipeline holds the row lock until it finishes.
+        await self._ensure_no_active_jobs(project_id)
         project = await self.project(project_id, lock=True)
-        await self.session.delete(project)
+        await self._ensure_no_active_jobs(project_id)
+        project.deleted_at = datetime.now(UTC)
         await self.commit()
+
+    async def _ensure_no_active_jobs(self, project_id: UUID) -> None:
+        for model, statuses in (
+            (AiJob, ("queued", "running")),
+            (RenderJob, ("queued", "running", "cancelling")),
+        ):
+            active = await self.session.scalar(
+                select(model.id)
+                .where(
+                    model.channel_id == self.context.channel_id,
+                    model.project_id == project_id,
+                    model.status.in_(statuses),
+                )
+                .limit(1)
+            )
+            if active is not None:
+                raise Conflict("Wait for the running job to finish before deleting this project")
 
     async def transition(self, project_id: UUID, target: str, reason: str = "") -> Project:
         role: ChannelRole = "reviewer" if target == "assets" else "editor"
@@ -181,7 +238,7 @@ class ContentService:
             idempotency_key=idempotency_key,
         )
         self.session.add(job)
-        if job_type == "research":
+        if job_type in ("research", "pipeline"):
             previous_status = project.status
             project.status = "research"
             project.approved_at = None
@@ -306,6 +363,20 @@ class ContentService:
         )
         if source is None:
             raise ChannelNotFound
+        existing_claims = list(await self.session.scalars(
+            select(Claim.text).where(
+                Claim.channel_id == self.context.channel_id,
+                Claim.project_id == project_id,
+            )
+        ))
+        normalized_text = re.sub(r"\s+", " ", data.text.strip()).casefold()
+        if any(
+            re.sub(r"\s+", " ", existing_text.strip()).casefold() == normalized_text
+            for existing_text in existing_claims
+        ):
+            raise Conflict("Claim này đã trùng nội dung với một claim hiện có trong dự án")
+        if not source_contains_quote(source, data.quote):
+            raise Conflict("Trích dẫn không khớp nguyên văn với nội dung nguồn đã crawl")
         claim = Claim(
             channel_id=self.context.channel_id,
             project_id=project_id,
@@ -354,13 +425,13 @@ class ContentService:
             if link is not None
             else None
         )
-        if status == "supported" and (
-            link is None
-            or source is None
-            or source.credibility != "trusted"
-            or link.quote not in source.excerpt
-        ):
-            raise Conflict("A claim needs an exact quote from a trusted fetched source")
+        if status == "supported":
+            if link is None or source is None:
+                raise Conflict("Claim chưa được gắn với nguồn trích dẫn")
+            if source.credibility != "trusted":
+                raise Conflict("Nguồn của claim chưa được đánh dấu Trusted")
+            if not source_contains_quote(source, link.quote):
+                raise Conflict("Trích dẫn không khớp nguyên văn với nội dung nguồn đã crawl")
         claim.status = status
         await self.commit()
         return claim
@@ -444,12 +515,17 @@ class ContentService:
         self.session.add(version)
         await self.session.flush()
         for order_no, scene_data in enumerate(data.scenes, 1):
+            narration_text = scene_data.narration_text.strip()
             self.session.add(
                 Scene(
                     channel_id=self.context.channel_id,
                     script_version_id=version.id,
                     order_no=order_no,
-                    **scene_data.model_dump(exclude={"claim_ids"}),
+                    **scene_data.model_dump(
+                        exclude={"claim_ids", "narration_text", "on_screen_text"}
+                    ),
+                    narration_text=narration_text,
+                    on_screen_text=narration_text,
                     claim_ids=[str(claim_id) for claim_id in scene_data.claim_ids],
                 )
             )
@@ -546,7 +622,7 @@ class ContentService:
                     evidence is None
                     or source is None
                     or source.credibility != "trusted"
-                    or evidence.quote not in source.excerpt
+                    or not source_contains_quote(source, evidence.quote)
                 ):
                     raise Conflict(
                         "All approved script claims must retain verified source evidence"

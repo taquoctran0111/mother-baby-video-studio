@@ -14,6 +14,7 @@ class ProjectCreate(ContentModel):
     topic: str = Field(min_length=1, max_length=4000)
     idea: str = Field(default="", max_length=10000)
     target_duration_sec: int = Field(default=60, ge=60, le=90)
+    creation_mode: Literal["manual", "auto"] = "manual"
 
     @field_validator("title", "topic")
     @classmethod
@@ -56,6 +57,11 @@ class ResearchInput(ContentModel):
         return urls
 
 
+class AutoPipelineInput(ContentModel):
+    topic: str | None = Field(default=None, max_length=4000)
+    target_duration_sec: int = Field(default=60, ge=60, le=90)
+
+
 class ClaimCreate(ContentModel):
     text: str = Field(min_length=10, max_length=2000)
     source_id: UUID
@@ -76,7 +82,7 @@ class ClaimReview(ContentModel):
 
 class SceneInput(ContentModel):
     narration_text: str = Field(min_length=1, max_length=5000)
-    on_screen_text: str = Field(default="", max_length=500)
+    on_screen_text: str = Field(default="", max_length=5000)
     visual_brief: str = Field(default="", max_length=2000)
     est_duration_ms: int = Field(gt=0, le=90000)
     claim_ids: list[UUID] = Field(min_length=1, max_length=10)

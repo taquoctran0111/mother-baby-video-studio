@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     celery_result_backend: str = "redis://localhost:6379/1"
     jwt_secret: str = ""
     openai_api_key: SecretStr = SecretStr("")
+    openai_text_model: str = "gpt-4o-mini"
     openai_image_model: str = "gpt-image-2.6-flare"
     openai_image_cost_usd: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
     elevenlabs_api_key: SecretStr = SecretStr("")

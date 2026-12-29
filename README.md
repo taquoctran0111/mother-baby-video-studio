@@ -22,6 +22,28 @@ trên máy, không cần để chạy ứng dụng bằng Docker.
 
 ## Khởi chạy bằng Docker
 
+Có thể quản lý build, chạy ứng dụng và tạo migration Alembic bằng một script duy nhất:
+
+```powershell
+# Build image mới, áp dụng migration hiện có và khởi động toàn bộ dịch vụ
+.\infrastructure\scripts\manage.ps1 -Action all
+
+# Chỉ build image
+.\infrastructure\scripts\manage.ps1 -Action build
+
+# Chỉ khởi chạy dịch vụ
+.\infrastructure\scripts\manage.ps1 -Action dev
+
+# Tạo migration tự động từ thay đổi SQLAlchemy model, copy file về máy và áp dụng
+.\infrastructure\scripts\manage.ps1 -Action migration -MigrationMessage "add invoice table"
+
+# Dừng dịch vụ
+.\infrastructure\scripts\manage.ps1 -Action down
+```
+
+`-Action all -MigrationMessage "mo ta thay doi"` có thể build, khởi chạy và đồng thời
+tạo migration trong cùng một lần chạy.
+
 Trong PowerShell tại thư mục gốc của dự án, build một lần:
 
 ```powershell

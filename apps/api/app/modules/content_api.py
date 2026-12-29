@@ -20,6 +20,7 @@ from app.modules.auth import current_user
 from app.modules.channel_service import Conflict
 from app.modules.channels import require_channel_role
 from app.modules.content_schemas import (
+    AutoPipelineInput,
     ClaimCreate,
     ClaimReview,
     ProjectCreate,
@@ -52,6 +53,7 @@ def _project_json(project: Project) -> dict[str, Any]:
         "title": project.title,
         "topic": project.topic,
         "idea": project.idea,
+        "creationMode": project.creation_mode,
         "status": project.status,
         "targetDurationSec": project.target_duration_sec,
         "currentScriptVersionId": (
@@ -61,6 +63,7 @@ def _project_json(project: Project) -> dict[str, Any]:
         "approvedAt": project.approved_at.isoformat() if project.approved_at else None,
         "createdAt": project.created_at.isoformat(),
         "updatedAt": project.updated_at.isoformat(),
+        "deletedAt": project.deleted_at.isoformat() if project.deleted_at else None,
     }
 
 
@@ -140,6 +143,38 @@ async def list_projects(svc: Service) -> list[dict[str, Any]]:
 @router.post("", status_code=201)
 async def create_project(data: ProjectCreate, svc: Service) -> dict[str, Any]:
     return _project_json(await svc.create_project(data))
+
+
+@router.post("/auto-pipeline", status_code=202)
+async def start_auto_pipeline(
+    data: AutoPipelineInput,
+    svc: Service,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> dict[str, Any]:
+    topic = (data.topic or "").strip()
+    provisional_title = (
+        f"Dự án nghiên cứu: {topic}"
+        if topic
+        else "Dự án mẹ và bé đang được nghiên cứu"
+    )
+    project = await svc.create_project(
+        ProjectCreate(
+            title=provisional_title[:240],
+            topic=topic or "Đang xác định chủ đề từ nguồn nghiên cứu",
+            idea="",
+            target_duration_sec=data.target_duration_sec,
+            creation_mode="auto",
+        )
+    )
+    result = await _queue_job(
+        project.id,
+        "pipeline",
+        {"topic": topic or None, "targetDurationSec": data.target_duration_sec},
+        svc,
+        idempotency_key,
+    )
+    result["project"] = _project_json(project)
+    return result
 
 
 @router.get("/{project_id}")

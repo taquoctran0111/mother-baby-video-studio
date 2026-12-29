@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { isAxiosError } from 'axios'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   createClaim, createProject, decideVersion, generateScript, getJob, listClaims, listProjects,
   listJobs, listSources, listVersions, moveToAssets, researchProject, reviewClaim, saveVersion, updateProject,
+  deleteProject, startAutoPipeline,
   type AiJob, type Claim, type Project, type ProjectStatus, type Scene, type ScriptVersion, type Source,
 } from '../api/content'
 import { errorMessage } from '../api/errors'
+import { useAuthStore } from '../stores/authStore'
 import { useChannelStore } from '../stores/channelStore'
 import StatusBadge from '../components/content-workflow/StatusBadge.vue'
 import WorkflowStepper from '../components/content-workflow/WorkflowStepper.vue'
 
 const channelId = String(useRoute().params.channelId)
+const auth = useAuthStore()
 const channelStore = useChannelStore()
 const projects = ref<Project[]>([])
 const selectedId = ref('')
@@ -31,10 +35,11 @@ const notice = ref('')
 const taskError = ref('')
 const activeTab = ref<'idea' | 'sources' | 'claims' | 'script'>('idea')
 const projectSearch = ref('')
-const projectStatusFilter = ref<ProjectStatus | 'all'>('all')
+const projectStatusFilter = ref<ProjectStatus | 'all' | 'deleted'>('all')
 const sourceSearch = ref('')
 const claimSearch = ref('')
 const claimStatusFilter = ref<Claim['status'] | 'all'>('all')
+const claimCarouselIndex = ref(0)
 const ideaFormOpen = ref(false)
 const taskCenterOpen = ref(false)
 const claimFormOpen = ref(false)
@@ -52,11 +57,40 @@ const claimText = ref('')
 const claimQuote = ref('')
 const draftTitle = ref('')
 const draftScenes = ref<Scene[]>([])
+interface ToastItem {
+  id: number
+  type: 'success' | 'error'
+  message: string
+}
+const toasts = ref<ToastItem[]>([])
+let toastSequence = 0
+const autoDialogOpen = ref(false)
+const autoForm = ref({ topic: '', targetDurationSec: 60 })
+const autoRun = ref<{ projectId: string; status: AiJob['status']; startedAt: number } | null>(null)
+const resultProjectId = ref('')
+const deleteTarget = ref<Project | null>(null)
+let autoPollTimer: number | undefined
+let disposed = false
 let pollTimer: number | undefined
 let pollAttempts = 0
 let clockTimer: number | undefined
 
 const selectedProject = computed(() => projects.value.find((item) => item.id === selectedId.value) ?? null)
+const resultProject = computed(() => projects.value.find((item) => item.id === resultProjectId.value) ?? null)
+const isAutoProject = computed(() => selectedProject.value?.creationMode === 'auto')
+const isDeletedProject = computed(() => Boolean(selectedProject.value?.deletedAt))
+const activeProjectCount = computed(() => projects.value.filter((project) => !project.deletedAt).length)
+const autoRunProject = computed(() => projects.value.find((item) => item.id === autoRun.value?.projectId) ?? null)
+const autoRunStage = computed(() => autoRun.value?.status === 'running'
+  ? 'Đang tạo ý tưởng, tìm nguồn và viết kịch bản nháp…'
+  : 'Đang chờ worker xử lý…')
+const autoRunElapsed = computed(() => autoRun.value ? formatElapsed(autoRun.value.startedAt) : '')
+const scriptEmptyMessage = computed(() => {
+  if (!isAutoProject.value) return 'Chưa có version. Tạo kịch bản từ ít nhất một claim đã xác nhận.'
+  if (autoRun.value?.projectId === selectedId.value) return 'Đang tự động tạo kịch bản, vui lòng chờ…'
+  const failed = jobs.value.find((job) => job.type === 'pipeline' && job.status === 'failed')
+  return `Chưa có kịch bản.${failed?.errorMessage ? ` Lỗi: ${failed.errorMessage}.` : ''} Nếu tạo tự động không thành công, hãy xóa dự án và tạo lại.`
+})
 const selectedVersion = computed(() => versions.value.find((item) => item.id === selectedVersionId.value) ?? null)
 const totalDuration = computed(() => draftScenes.value.reduce((sum, scene) => sum + scene.estDurationMs, 0))
 const approvedClaims = computed(() => claims.value.filter((claim) => claim.status === 'supported'))
@@ -79,14 +113,18 @@ const selectedSceneClaims = computed(() => selectedScene.value
   })
   : [])
 const role = computed(() => channelStore.channels.find((channel) => channel.id === channelId)?.role)
-const canEdit = computed(() => role.value === 'editor' || role.value === 'owner')
-const canReview = computed(() => role.value === 'reviewer' || role.value === 'owner')
+const canCreate = computed(() => role.value === 'editor' || role.value === 'owner')
+const canEdit = computed(() => canCreate.value && !isDeletedProject.value)
+const canReview = computed(() => !isDeletedProject.value && (role.value === 'reviewer' || role.value === 'owner'))
 const filteredProjects = computed(() => {
   const query = projectSearch.value.trim().toLocaleLowerCase()
+  const filter = projectStatusFilter.value
   return projects.value
-    .filter((project) => projectStatusFilter.value === 'all' || project.status === projectStatusFilter.value)
+    .filter((project) => filter === 'all'
+      || (filter === 'deleted' ? Boolean(project.deletedAt) : !project.deletedAt && project.status === filter))
     .filter((project) => !query || `${project.title} ${project.topic}`.toLocaleLowerCase().includes(query))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .sort((a, b) => Number(Boolean(a.deletedAt)) - Number(Boolean(b.deletedAt))
+      || b.updatedAt.localeCompare(a.updatedAt))
 })
 const filteredSources = computed(() => {
   const query = sourceSearch.value.trim().toLocaleLowerCase()
@@ -99,6 +137,15 @@ const filteredClaims = computed(() => {
     (claimStatusFilter.value === 'all' || claim.status === claimStatusFilter.value)
     && (!query || claim.text.toLocaleLowerCase().includes(query)))
 })
+watch(filteredClaims, (nextClaims) => {
+  if (!nextClaims.length) {
+    claimCarouselIndex.value = 0
+    return
+  }
+  const selectedIndex = nextClaims.findIndex((claim) => claim.id === selectedClaimId.value)
+  claimCarouselIndex.value = selectedIndex >= 0 ? selectedIndex : 0
+  selectedClaimId.value = nextClaims[claimCarouselIndex.value].id
+}, { immediate: true })
 const projectDirty = computed(() => Boolean(selectedProject.value && (
   projectForm.value.title !== selectedProject.value.title
   || projectForm.value.topic !== selectedProject.value.topic
@@ -111,12 +158,14 @@ const scriptDirty = computed(() => Boolean(selectedVersion.value && (
 )))
 const hasUnsavedChanges = computed(() => projectDirty.value || scriptDirty.value)
 const stageOrder: ProjectStatus[] = ['idea', 'research', 'script_draft', 'in_review', 'approved', 'assets']
-const projectTabs = computed(() => [
-  { id: 'idea', label: 'Idea', icon: 'lightbulb' },
-  { id: 'sources', label: `Sources (${sources.value.length})`, icon: 'menu_book' },
-  { id: 'claims', label: `Claims (${claims.value.length})`, icon: 'fact_check' },
-  { id: 'script', label: `Script & Approval (${versions.value.length})`, icon: 'description' },
-] as const)
+const projectTabs = computed(() => isAutoProject.value
+  ? [{ id: 'script', label: `Script & Approval (${versions.value.length})`, icon: 'description' }] as const
+  : [
+    { id: 'idea', label: 'Idea', icon: 'lightbulb' },
+    { id: 'sources', label: `Sources (${sources.value.length})`, icon: 'menu_book' },
+    { id: 'claims', label: `Claims (${claims.value.length})`, icon: 'fact_check' },
+    { id: 'script', label: `Script & Approval (${versions.value.length})`, icon: 'description' },
+  ] as const)
 const channelName = computed(() => channelStore.channels.find((channel) => channel.id === channelId)?.name ?? '')
 const selectedClaimEvidence = computed(() => (selectedClaim.value?.sources ?? []).map((evidence) => ({
   ...evidence,
@@ -133,7 +182,7 @@ const approvalChecks = computed(() => {
     && usedClaims.length === usedClaimIds.length
     && usedClaims.every((claim) => claim.status === 'supported' && claim.sources.some((evidence) => {
       const source = sources.value.find((item) => item.id === evidence.id)
-      return source?.credibility === 'trusted' && evidence.quote.length > 0 && source.excerpt.includes(evidence.quote)
+      return source?.credibility === 'trusted' && sourceContainsQuote(source, evidence.quote)
     }))
   return [
     { label: 'Số lượng scene: 6–10', passed: sceneCountValid, detail: `${draftScenes.value.length} scene` },
@@ -155,7 +204,14 @@ const claimsByStatus = computed(() => ({
   unsupported: claims.value.filter((claim) => claim.status === 'unsupported').length,
 }))
 
-function stageProgress(status: ProjectStatus): number {
+function stageProgress(status: ProjectStatus, creationMode: 'manual' | 'auto' = 'manual'): number {
+  if (creationMode === 'auto') {
+    if (status === 'idea' || status === 'research') return 25
+    if (status === 'script_draft') return 70
+    if (status === 'in_review') return 85
+    if (status === 'approved') return 100
+    if (status === 'assets') return 100
+  }
   return (stageOrder.indexOf(status) + 1) / stageOrder.length * 100
 }
 
@@ -171,6 +227,56 @@ function relativeTime(value: string): string {
 function shortCode(prefix: string, id: string): string {
   return `${prefix}-${id.slice(0, 6).toUpperCase()}`
 }
+
+function normalizedSourceQuote(value: string): string {
+  return value.normalize('NFC').replace(/\s+/g, ' ').trim().toLocaleLowerCase()
+}
+
+function sourceContainsQuote(source: Source | undefined, quote: string): boolean {
+  if (!source) return false
+  const normalizedQuote = normalizedSourceQuote(quote)
+  if (!normalizedQuote) return false
+  if (normalizedSourceQuote(source.excerpt).includes(normalizedQuote)) return true
+  const cleaned = source.metadata?.cleanedArticle
+  if (!cleaned || typeof cleaned !== 'object' || !('paragraphs' in cleaned)) return false
+  const paragraphs = (cleaned as { paragraphs?: unknown }).paragraphs
+  if (!Array.isArray(paragraphs)) return false
+  return paragraphs.some((paragraph) => {
+    if (!paragraph || typeof paragraph !== 'object' || !('text' in paragraph)) return false
+    return typeof paragraph.text === 'string'
+      && normalizedSourceQuote(paragraph.text).includes(normalizedQuote)
+  })
+}
+
+function formatElapsed(startedAt: number): string {
+  const elapsed = Math.max(0, Math.floor((currentTime.value - startedAt) / 1000))
+  return `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`
+}
+
+function pushToast(type: 'success' | 'error', message: string): void {
+  if (!message.trim()) return
+  const id = ++toastSequence
+  toasts.value.push({ id, type, message })
+  window.setTimeout(() => {
+    toasts.value = toasts.value.filter((toast) => toast.id !== id)
+  }, type === 'error' ? 7000 : 4500)
+}
+
+function dismissToast(id: number): void {
+  toasts.value = toasts.value.filter((toast) => toast.id !== id)
+}
+
+// The refs are cleared so that an identical follow-up message raises a new toast.
+watch(error, (message) => {
+  if (!message) return
+  pushToast('error', message)
+  error.value = ''
+})
+watch(notice, (message) => {
+  if (!message) return
+  pushToast('success', message)
+  notice.value = ''
+})
 
 function claimScenes(claimId: string): string[] {
   return draftScenes.value
@@ -195,38 +301,55 @@ onMounted(async () => {
   clockTimer = window.setInterval(() => { currentTime.value = Date.now() }, 1000)
   window.addEventListener('beforeunload', warnBeforeUnload)
   await loadProjects()
+  await resumeAutoRun()
 })
 onUnmounted(() => {
+  disposed = true
   if (pollTimer !== undefined) window.clearTimeout(pollTimer)
+  if (autoPollTimer !== undefined) window.clearTimeout(autoPollTimer)
   if (clockTimer !== undefined) window.clearInterval(clockTimer)
   window.removeEventListener('beforeunload', warnBeforeUnload)
 })
 
 watch(selectedId, async (projectId) => {
-  if (!projectId) return
   jobs.value = []
   activeJob.value = null
-  const project = projects.value.find((item) => item.id === projectId)
+  sources.value = []
+  claims.value = []
+  versions.value = []
+  draftScenes.value = []
+  selectedVersionId.value = ''
+  if (!projectId) return
+  syncProjectForm()
+  activeTab.value = selectedProject.value?.creationMode === 'auto' ? 'script' : 'idea'
+  await loadWorkspace()
+})
+watch(selectedVersion, (version) => {
+  if (!version) return
+  draftTitle.value = version.title
+  draftScenes.value = version.scenes.map((scene) => ({
+    ...scene,
+    onScreenText: scene.narrationText,
+    claimIds: [...scene.claimIds],
+  }))
+  void nextTick(autoSizeSceneTextareas)
+})
+
+function syncProjectForm(): void {
+  const project = selectedProject.value
   if (project) projectForm.value = {
     title: project.title,
     topic: project.topic,
     idea: project.idea,
     targetDurationSec: project.targetDurationSec,
   }
-  await loadWorkspace()
-})
-watch(selectedVersion, (version) => {
-  if (!version) return
-  draftTitle.value = version.title
-  draftScenes.value = version.scenes.map((scene) => ({ ...scene, claimIds: [...scene.claimIds] }))
-})
+}
 
 async function loadProjects(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
     projects.value = await listProjects(channelId)
-    if (!selectedId.value && projects.value.length) selectedId.value = projects.value[0].id
   } catch (reason) {
     error.value = errorMessage(reason)
   } finally {
@@ -250,6 +373,10 @@ function selectProject(projectId: string): void {
   selectedId.value = projectId
 }
 
+function closeProject(): void {
+  selectProject('')
+}
+
 function discardAndSwitchProject(): void {
   selectedId.value = pendingProjectId.value
   pendingProjectId.value = ''
@@ -265,6 +392,7 @@ function useSourceForClaim(source: Source): void {
 
 function openScene(index: number): void {
   selectedSceneIndex.value = index
+  void nextTick(autoSizeSceneTextareas)
 }
 
 function updateSceneDuration(scene: Scene, event: Event): void {
@@ -272,6 +400,24 @@ function updateSceneDuration(scene: Scene, event: Event): void {
   if (target instanceof HTMLInputElement) {
     scene.estDurationMs = Number(target.value) * 1000
   }
+}
+
+function syncTextOverlay(scene: Scene): void {
+  scene.onScreenText = scene.narrationText
+}
+
+function autoResizeTextarea(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLTextAreaElement)) return
+  target.style.height = 'auto'
+  target.style.height = `${Math.min(target.scrollHeight, 360)}px`
+}
+
+function autoSizeSceneTextareas(): void {
+  document.querySelectorAll<HTMLTextAreaElement>('.scene-fields textarea').forEach((textarea) => {
+    textarea.style.height = 'auto'
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 360)}px`
+  })
 }
 
 function addNewScene(): void {
@@ -292,17 +438,21 @@ async function loadJobs(): Promise<void> {
     activeJob.value = jobs.value.find((job) => job.status === 'queued' || job.status === 'running') ?? null
   } catch (reason) {
     taskError.value = errorMessage(reason)
+    error.value = taskError.value
   }
 }
 
 async function loadWorkspace(): Promise<void> {
+  const projectId = selectedId.value
+  if (!projectId) return
   error.value = ''
   try {
     const [nextSources, nextClaims, nextVersions] = await Promise.all([
-      listSources(channelId, selectedId.value),
-      listClaims(channelId, selectedId.value),
-      listVersions(channelId, selectedId.value),
+      listSources(channelId, projectId),
+      listClaims(channelId, projectId),
+      listVersions(channelId, projectId),
     ])
+    if (projectId !== selectedId.value) return
     sources.value = nextSources
     claims.value = nextClaims
     versions.value = nextVersions
@@ -315,6 +465,7 @@ async function loadWorkspace(): Promise<void> {
       selectedVersionId.value = nextVersions[0]?.id ?? ''
     }
     selectedSceneIndex.value = 0
+    void nextTick(autoSizeSceneTextareas)
   } catch (reason) {
     error.value = errorMessage(reason)
   }
@@ -322,22 +473,133 @@ async function loadWorkspace(): Promise<void> {
 }
 
 async function createIdea(): Promise<void> {
-  if (!canEdit.value) return
+  if (!canCreate.value) return
   busy.value = true
   error.value = ''
   try {
     const project = await createProject(channelId, newProject.value)
     projects.value.unshift(project)
-    if (hasUnsavedChanges.value) {
-      pendingProjectId.value = project.id
-      showUnsavedDialog.value = true
-    } else {
-      selectedId.value = project.id
-    }
+    ideaFormOpen.value = false
+    selectProject(project.id)
     newProject.value = { title: '', topic: '', idea: '', targetDurationSec: 60 }
     notice.value = 'Đã tạo ý tưởng mới.'
   } catch (reason) {
     error.value = errorMessage(reason)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function startAutoRun(): Promise<void> {
+  if (!canCreate.value || autoRun.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const topic = autoForm.value.topic.trim()
+    const result = await startAutoPipeline(channelId, {
+      topic: topic || undefined,
+      targetDurationSec: autoForm.value.targetDurationSec,
+    })
+    projects.value.unshift(result.project)
+    autoDialogOpen.value = false
+    autoForm.value = { topic: '', targetDurationSec: 60 }
+    trackAutoRun(result.project.id, result.jobId, Date.now())
+  } catch (reason) {
+    error.value = errorMessage(reason)
+  } finally {
+    busy.value = false
+  }
+}
+
+function trackAutoRun(projectId: string, jobId: string, startedAt: number): void {
+  if (autoPollTimer !== undefined) window.clearTimeout(autoPollTimer)
+  autoRun.value = { projectId, status: 'queued', startedAt }
+  let attempts = 0
+  let failures = 0
+  const poll = async (): Promise<void> => {
+    try {
+      const job = await getJob(channelId, projectId, jobId)
+      if (disposed) return
+      failures = 0
+      attempts += 1
+      if (job.status === 'queued' || job.status === 'running') {
+        if (attempts < 150) {
+          autoRun.value = { projectId, status: job.status, startedAt }
+          autoPollTimer = window.setTimeout(() => void poll(), 2000)
+          return
+        }
+        autoRun.value = null
+        error.value = 'Tác vụ vẫn đang chạy. Tải lại trang để tiếp tục theo dõi.'
+        return
+      }
+      await loadProjects()
+      autoRun.value = null
+      if (selectedId.value === projectId) {
+        syncProjectForm()
+        await loadWorkspace()
+      }
+      if (job.status === 'succeeded') {
+        resultProjectId.value = projectId
+        notice.value = 'Đã tạo xong dự án và kịch bản nháp; claims đang chờ duyệt.'
+      } else {
+        error.value = job.errorMessage || 'Tạo dự án tự động không hoàn tất.'
+      }
+    } catch (reason) {
+      if (disposed) return
+      failures += 1
+      if (failures < 3) {
+        autoPollTimer = window.setTimeout(() => void poll(), 2000)
+        return
+      }
+      autoRun.value = null
+      error.value = errorMessage(reason)
+    }
+  }
+  void poll()
+}
+
+async function resumeAutoRun(): Promise<void> {
+  const candidates = projects.value.filter(
+    (project) => project.creationMode === 'auto' && project.status === 'research' && !project.deletedAt,
+  )
+  try {
+    for (const project of candidates) {
+      const job = (await listJobs(channelId, project.id)).find(
+        (item) => item.type === 'pipeline' && (item.status === 'queued' || item.status === 'running'),
+      )
+      if (job) {
+        trackAutoRun(project.id, job.id, Date.parse(job.createdAt))
+        return
+      }
+    }
+  } catch (reason) {
+    error.value = errorMessage(reason)
+  }
+}
+
+function openResultDetail(): void {
+  const projectId = resultProjectId.value
+  resultProjectId.value = ''
+  selectProject(projectId)
+}
+
+async function confirmDelete(): Promise<void> {
+  const target = deleteTarget.value
+  if (!target) return
+  busy.value = true
+  error.value = ''
+  try {
+    await deleteProject(channelId, target.id)
+    if (selectedId.value === target.id) selectedId.value = ''
+    if (resultProjectId.value === target.id) resultProjectId.value = ''
+    deleteTarget.value = null
+    await loadProjects()
+    notice.value = `Đã xóa dự án “${target.title}”.`
+  } catch (reason) {
+    deleteTarget.value = null
+    error.value = isAxiosError(reason) && reason.response?.status === 409
+      ? 'Không thể xóa: dự án đang có tác vụ chạy hoặc đã bị xóa trước đó.'
+      : errorMessage(reason)
   } finally {
     busy.value = false
   }
@@ -370,6 +632,7 @@ function trackJob(jobId: string, projectId: string): void {
         await loadProjects()
         if (selectedId.value === projectId) {
           await loadWorkspace()
+          if (job.type === 'script') activeTab.value = 'script'
         } else {
           await loadJobs()
         }
@@ -437,11 +700,37 @@ async function setClaimReview(claimId: string, status: 'supported' | 'unsupporte
   try {
     await reviewClaim(channelId, selectedProject.value.id, claimId, status)
     claims.value = await listClaims(channelId, selectedProject.value.id)
+    notice.value = status === 'supported'
+      ? 'Claim đã được xác minh.'
+      : 'Claim đã được đánh dấu không hỗ trợ.'
   } catch (reason) {
     error.value = errorMessage(reason)
   } finally {
     busy.value = false
   }
+}
+
+async function unverifyClaim(claimId: string): Promise<void> {
+  if (!selectedProject.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await reviewClaim(channelId, selectedProject.value.id, claimId, 'needs_review')
+    claims.value = await listClaims(channelId, selectedProject.value.id)
+    notice.value = 'Đã bỏ xác minh claim. Claim quay lại trạng thái chờ duyệt.'
+  } catch (reason) {
+    error.value = errorMessage(reason)
+  } finally {
+    busy.value = false
+  }
+}
+
+function moveClaimCarousel(delta: number): void {
+  if (!filteredClaims.value.length) return
+  claimCarouselIndex.value = (
+    claimCarouselIndex.value + delta + filteredClaims.value.length
+  ) % filteredClaims.value.length
+  selectedClaimId.value = filteredClaims.value[claimCarouselIndex.value].id
 }
 
 async function createScript(): Promise<void> {
@@ -549,23 +838,43 @@ async function confirmMoveToAssets(): Promise<void> {
 </script>
 
 <template>
-  <section class="page content-studio">
+  <section
+    class="page content-studio"
+    :class="{ 'list-mode': !selectedProject }"
+  >
     <aside class="project-sidebar">
       <div class="sidebar-head">
         <div class="sidebar-title-row">
-          <h2>Dự án ({{ projects.length }})</h2>
-          <button
-            v-if="canEdit"
-            class="new-project"
-            type="button"
-            @click="ideaFormOpen = !ideaFormOpen"
+          <h2>Dự án ({{ activeProjectCount }})</h2>
+          <div
+            v-if="canCreate"
+            class="sidebar-title-actions"
           >
-            <span
-              class="material-symbols-outlined icon-16"
-              aria-hidden="true"
-            >{{ ideaFormOpen ? 'close' : 'add' }}</span>
-            {{ ideaFormOpen ? 'Đóng' : 'Tạo mới' }}
-          </button>
+            <button
+              class="secondary new-project"
+              type="button"
+              :disabled="busy || autoRun !== null"
+              :title="autoRun ? 'Đang có một dự án được tạo tự động' : 'Tạo dự án tự động'"
+              @click="autoDialogOpen = true"
+            >
+              <span
+                class="material-symbols-outlined icon-16"
+                aria-hidden="true"
+              >auto_awesome</span>
+              Tạo tự động
+            </button>
+            <button
+              class="new-project"
+              type="button"
+              @click="ideaFormOpen = !ideaFormOpen"
+            >
+              <span
+                class="material-symbols-outlined icon-16"
+                aria-hidden="true"
+              >{{ ideaFormOpen ? 'close' : 'add' }}</span>
+              {{ ideaFormOpen ? 'Đóng' : 'Tạo mới' }}
+            </button>
+          </div>
         </div>
         <div class="search-field">
           <span
@@ -609,6 +918,9 @@ async function confirmMoveToAssets(): Promise<void> {
           <option value="archived">
             Archived
           </option>
+          <option value="deleted">
+            Đã xóa
+          </option>
         </select>
       </div>
       <div class="sidebar-body">
@@ -637,36 +949,85 @@ async function confirmMoveToAssets(): Promise<void> {
               <option :value="60">60 giây</option><option :value="75">75 giây</option><option :value="90">90 giây</option>
             </select>
           </label>
-          <button :disabled="busy || !canEdit">
+          <button :disabled="busy || !canCreate">
             Tạo dự án
           </button>
         </form>
-        <button
+        <div
           v-for="project in filteredProjects"
           :key="project.id"
-          class="project-card"
-          :class="{ active: selectedId === project.id }"
-          type="button"
-          @click="selectProject(project.id)"
+          class="project-item"
+          :class="{ deleted: project.deletedAt }"
         >
-          <strong>{{ project.title }}</strong>
-          <span class="project-card-meta">
-            <StatusBadge
-              kind="project"
-              :status="project.status"
-            />
-            <small>{{ relativeTime(project.updatedAt) }}</small>
-          </span>
-          <span
-            class="progress-track"
-            aria-hidden="true"
+          <button
+            class="project-card"
+            :class="{ active: selectedId === project.id }"
+            type="button"
+            @click="selectProject(project.id)"
+          >
+            <strong>{{ project.title }}</strong>
+            <span class="project-card-meta">
+              <span
+                v-if="project.deletedAt"
+                class="deleted-project-tag"
+              >
+                <span
+                  class="material-symbols-outlined"
+                  aria-hidden="true"
+                >delete</span>
+                Đã xóa
+              </span>
+              <StatusBadge
+                v-else
+                kind="project"
+                :status="project.status"
+              />
+              <span
+                v-if="project.creationMode === 'auto'"
+                class="auto-project-tag"
+              >
+                <span
+                  class="material-symbols-outlined"
+                  aria-hidden="true"
+                >auto_awesome</span>
+                Tự động
+              </span>
+              <span
+                v-if="autoRun?.projectId === project.id"
+                class="running-project-tag"
+              >
+                <span
+                  class="pipeline-spinner"
+                  aria-hidden="true"
+                />
+                Đang tạo
+              </span>
+              <small>{{ relativeTime(project.deletedAt ?? project.updatedAt) }}</small>
+            </span>
+            <span
+              class="progress-track"
+              aria-hidden="true"
+            >
+              <span
+                class="progress-fill"
+                :style="{ width: `${stageProgress(project.status, project.creationMode)}%` }"
+              />
+            </span>
+          </button>
+          <button
+            v-if="canCreate && !project.deletedAt"
+            class="project-delete"
+            type="button"
+            :aria-label="`Xóa dự án ${project.title}`"
+            title="Xóa dự án"
+            @click="deleteTarget = project"
           >
             <span
-              class="progress-fill"
-              :style="{ width: `${stageProgress(project.status)}%` }"
-            />
-          </span>
-        </button>
+              class="material-symbols-outlined icon-16"
+              aria-hidden="true"
+            >delete</span>
+          </button>
+        </div>
         <p
           v-if="!projects.length && !loading"
           class="empty"
@@ -674,13 +1035,13 @@ async function confirmMoveToAssets(): Promise<void> {
           Chưa có dự án. Tạo ý tưởng đầu tiên.
         </p>
         <p
-          v-else-if="!filteredProjects.length"
+          v-else-if="!filteredProjects.length && !loading"
           class="empty"
         >
           Không tìm thấy dự án phù hợp.
         </p>
         <p
-          v-if="!canEdit"
+          v-if="!canCreate"
           class="permission-note"
         >
           Bạn có quyền xem. Chỉ Editor hoặc Owner mới có thể tạo và sửa nội dung.
@@ -688,11 +1049,22 @@ async function confirmMoveToAssets(): Promise<void> {
       </div>
     </aside>
 
-    <div class="workspace">
-      <header
-        v-if="selectedProject"
-        class="workspace-header"
-      >
+    <div
+      v-if="selectedProject"
+      class="workspace"
+    >
+      <header class="workspace-header">
+        <button
+          class="back-to-list"
+          type="button"
+          @click="closeProject"
+        >
+          <span
+            class="material-symbols-outlined icon-16"
+            aria-hidden="true"
+          >arrow_back</span>
+          Danh sách dự án
+        </button>
         <div class="header-top">
           <div class="header-meta">
             <div class="header-chips">
@@ -701,7 +1073,12 @@ async function confirmMoveToAssets(): Promise<void> {
                 v-if="channelName"
                 class="pill pill-neutral"
               >{{ channelName }}</span>
+              <span
+                v-if="isDeletedProject"
+                class="deleted-project-tag"
+              >Đã xóa · chỉ xem</span>
               <StatusBadge
+                v-else
                 kind="project"
                 :status="selectedProject.status"
                 prefix="Project: "
@@ -712,21 +1089,23 @@ async function confirmMoveToAssets(): Promise<void> {
           <div class="header-actions">
             <span class="script-target">Mục tiêu: {{ selectedProject.targetDurationSec }}s</span>
             <button
-              class="secondary ai-script-button"
+              v-if="canCreate && !isDeletedProject"
+              class="secondary delete-project-button"
               type="button"
-              :disabled="busy || !canEdit"
-              @click="createScript"
+              :disabled="busy"
+              @click="deleteTarget = selectedProject"
             >
               <span
-                class="material-symbols-outlined"
+                class="material-symbols-outlined icon-16"
                 aria-hidden="true"
-              >auto_fix_high</span>
-              Tạo Script bằng AI
+              >delete</span>
+              Xóa dự án
             </button>
           </div>
         </div>
         <WorkflowStepper
           :status="selectedProject.status"
+          :creation-mode="selectedProject.creationMode"
           @select="activeTab = $event"
         />
         <div
@@ -752,25 +1131,8 @@ async function confirmMoveToAssets(): Promise<void> {
           </button>
         </div>
       </header>
-      <p
-        v-if="error"
-        class="error workspace-alert"
-        role="alert"
-      >
-        {{ error }}
-      </p>
-      <p
-        v-if="notice"
-        class="success workspace-alert"
-        role="status"
-      >
-        {{ notice }}
-      </p>
 
-      <div
-        v-if="selectedProject"
-        class="workspace-panels"
-      >
+      <div class="workspace-panels">
         <section
           v-if="activeTab === 'idea'"
           class="idea-panel"
@@ -842,14 +1204,15 @@ async function confirmMoveToAssets(): Promise<void> {
             <div class="surface research-input">
               <h2>Thu thập nguồn tài liệu (Research)</h2>
               <p class="hint">
-                Nhập danh sách URL HTTPS (mỗi dòng một URL). Chỉ hỗ trợ nguồn WHO, UNICEF và Bộ Y tế Việt Nam.
+                Nhập danh sách URL HTTPS (mỗi dòng một URL). Chỉ hỗ trợ Viện Dinh dưỡng,
+                UNICEF Việt Nam, WHO Việt Nam và Bệnh viện Nhi Trung ương.
               </p>
               <textarea
                 v-model="seedUrls"
                 class="mono-field"
                 rows="4"
                 aria-label="URL nguồn chính thức"
-                placeholder="https://www.who.int/..."
+                placeholder="https://viendinhduong.vn/..."
                 :disabled="!canEdit"
               />
               <button
@@ -1147,34 +1510,65 @@ async function confirmMoveToAssets(): Promise<void> {
                   Lưu claim chờ duyệt
                 </button>
               </form>
-              <div class="claim-list">
+              <div
+                v-if="filteredClaims.length"
+                class="claim-carousel"
+                aria-roledescription="carousel"
+                :aria-label="`Danh sách claim, claim ${claimCarouselIndex + 1} trên ${filteredClaims.length}`"
+              >
                 <button
-                  v-for="claim in filteredClaims"
-                  :key="claim.id"
                   type="button"
-                  class="claim-choice"
-                  :class="{ active: selectedClaimId === claim.id }"
-                  @click="selectedClaimId = claim.id"
+                  class="claim-choice claim-carousel-card"
+                  :aria-label="`Claim ${claimCarouselIndex + 1} trên ${filteredClaims.length}`"
+                  @click="selectedClaimId = filteredClaims[claimCarouselIndex].id"
                 >
                   <span class="claim-choice-top">
-                    <span
-                      class="mono-code"
-                      :class="{ 'mono-primary': selectedClaimId === claim.id }"
-                    >{{ shortCode('CLM', claim.id) }}</span>
+                    <span class="mono-code mono-primary">
+                      {{ shortCode('CLM', filteredClaims[claimCarouselIndex].id) }}
+                    </span>
                     <span class="claim-choice-status">
                       <StatusBadge
                         kind="risk"
-                        :status="claim.riskLevel"
+                        :status="filteredClaims[claimCarouselIndex].riskLevel"
                       />
                       <StatusBadge
                         kind="claim"
-                        :status="claim.status"
+                        :status="filteredClaims[claimCarouselIndex].status"
                       />
                     </span>
                   </span>
-                  <strong>{{ claim.text }}</strong>
-                  <small>{{ claimSummaryLine(claim) }}</small>
+                  <strong>{{ filteredClaims[claimCarouselIndex].text }}</strong>
+                  <small>{{ claimSummaryLine(filteredClaims[claimCarouselIndex]) }}</small>
                 </button>
+                <div class="claim-carousel-controls">
+                  <button
+                    class="secondary small"
+                    type="button"
+                    :disabled="filteredClaims.length < 2 || busy"
+                    @click="moveClaimCarousel(-1)"
+                  >
+                    <span
+                      class="material-symbols-outlined icon-16"
+                      aria-hidden="true"
+                    >arrow_back</span>
+                    Back
+                  </button>
+                  <span class="claim-carousel-position">
+                    {{ claimCarouselIndex + 1 }} / {{ filteredClaims.length }}
+                  </span>
+                  <button
+                    class="secondary small"
+                    type="button"
+                    :disabled="filteredClaims.length < 2 || busy"
+                    @click="moveClaimCarousel(1)"
+                  >
+                    Next
+                    <span
+                      class="material-symbols-outlined icon-16"
+                      aria-hidden="true"
+                    >arrow_forward</span>
+                  </button>
+                </div>
               </div>
               <p
                 v-if="!filteredClaims.length"
@@ -1241,6 +1635,23 @@ async function confirmMoveToAssets(): Promise<void> {
                       aria-hidden="true"
                     >verified</span>
                     Xác minh (Verify)
+                  </button>
+                </div>
+                <div
+                  v-else-if="canReview && selectedClaim.status === 'supported'"
+                  class="claim-actions"
+                >
+                  <button
+                    class="btn-unverify"
+                    type="button"
+                    :disabled="busy"
+                    @click="unverifyClaim(selectedClaim.id)"
+                  >
+                    <span
+                      class="material-symbols-outlined"
+                      aria-hidden="true"
+                    >undo</span>
+                    Bỏ xác minh (Unverify)
                   </button>
                 </div>
               </div>
@@ -1463,15 +1874,17 @@ async function confirmMoveToAssets(): Promise<void> {
                             v-model="scene.narrationText"
                             rows="2"
                             :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
+                            @input="syncTextOverlay(scene); autoResizeTextarea"
                           />
                         </label>
                         <div class="scene-field-row">
-                          <label>Text Overlay
-                            <input
+                          <label>Text Overlay (đồng bộ với Voice Over)
+                            <textarea
                               v-model="scene.onScreenText"
-                              type="text"
-                              :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
-                            >
+                              rows="2"
+                              readonly
+                              @input="autoResizeTextarea"
+                            />
                           </label>
                           <label>Linked Claim
                             <select
@@ -1489,11 +1902,12 @@ async function confirmMoveToAssets(): Promise<void> {
                           </label>
                         </div>
                         <label>Visual Suggestion (Gợi ý hình ảnh)
-                          <input
+                          <textarea
                             v-model="scene.visualBrief"
-                            type="text"
+                            rows="2"
                             :disabled="!canEdit || selectedVersion.status === 'approved' || selectedVersion.status === 'in_review'"
-                          >
+                            @input="autoResizeTextarea"
+                          />
                         </label>
                         <label class="scene-duration-field">Thời lượng (giây)
                           <input
@@ -1536,7 +1950,7 @@ async function confirmMoveToAssets(): Promise<void> {
                 v-else
                 class="empty"
               >
-                Chưa có version. Tạo kịch bản từ ít nhất một claim đã xác nhận.
+                {{ scriptEmptyMessage }}
               </p>
             </div>
 
@@ -1569,6 +1983,10 @@ async function confirmMoveToAssets(): Promise<void> {
                       <div class="linked-claim-head">
                         <span>{{ shortCode('CLM', entry.claim.id) }}</span>
                         <StatusBadge
+                          kind="claim"
+                          :status="entry.claim.status"
+                        />
+                        <StatusBadge
                           kind="risk"
                           :status="entry.claim.riskLevel"
                         />
@@ -1579,15 +1997,43 @@ async function confirmMoveToAssets(): Promise<void> {
                         :key="evidence.id"
                         class="scene-evidence"
                       >
-                        <div>
+                        <div class="scene-evidence-source">
                           <span>Nguồn: {{ evidence.source?.publisher ?? evidence.title }}</span>
                           <span> · Trust: {{ evidence.source?.credibility === 'trusted' ? 'High' : 'Unverified' }}</span>
                         </div>
+                        <div class="scene-evidence-actions">
+                          <a
+                            :href="evidence.url"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >{{ evidence.title }}</a>
+                          <button
+                            type="button"
+                            @click="selectedClaimId = entry.claim.id; activeTab = 'claims'"
+                          >
+                            Xem nguồn
+                          </button>
+                        </div>
+                      </div>
+                      <div
+                        v-if="canReview && entry.claim.status === 'needs_review'"
+                        class="claim-actions"
+                      >
                         <button
+                          class="btn-reject"
                           type="button"
-                          @click="selectedClaimId = entry.claim.id; activeTab = 'claims'"
+                          :disabled="busy"
+                          @click="setClaimReview(entry.claim.id, 'unsupported')"
                         >
-                          Xem nguồn
+                          Không hỗ trợ
+                        </button>
+                        <button
+                          class="btn-verify"
+                          type="button"
+                          :disabled="busy"
+                          @click="setClaimReview(entry.claim.id, 'supported')"
+                        >
+                          Xác nhận claim
                         </button>
                       </div>
                     </article>
@@ -1648,7 +2094,7 @@ async function confirmMoveToAssets(): Promise<void> {
                   <p>Nút Gửi duyệt sẽ mở khi tất cả điều kiện đạt.</p>
                 </div>
                 <div
-                  v-else-if="canReview"
+                  v-if="canReview"
                   class="approval-actions"
                 >
                   <div>
@@ -1679,22 +2125,18 @@ async function confirmMoveToAssets(): Promise<void> {
                   </button>
                 </div>
                 <div
-                  v-else
+                  v-if="!canEdit && !canReview"
                   class="reader-notice"
                 >
-                  Chế độ chỉ xem (Reader): bạn không có quyền chỉnh sửa hoặc phê duyệt.
+                  {{ isDeletedProject
+                    ? 'Dự án đã xóa: chỉ xem, không thể chỉnh sửa hoặc phê duyệt.'
+                    : 'Chế độ chỉ xem (Reader): bạn không có quyền chỉnh sửa hoặc phê duyệt.' }}
                 </div>
               </section>
             </aside>
           </div>
         </section>
       </div>
-      <section
-        v-else-if="!loading"
-        class="card empty"
-      >
-        Chọn một dự án hoặc tạo ý tưởng mới để bắt đầu.
-      </section>
     </div>
 
     <div
@@ -1750,7 +2192,7 @@ async function confirmMoveToAssets(): Promise<void> {
             :key="job.id"
           >
             <div>
-              <strong>{{ job.type === 'research' ? 'Nghiên cứu' : 'Tạo kịch bản' }}</strong>
+              <strong>{{ job.type === 'pipeline' ? 'Tự động toàn bộ' : job.type === 'research' ? 'Nghiên cứu' : 'Tạo kịch bản' }}</strong>
               <small>ID {{ job.id }}</small>
               <small>Bắt đầu {{ new Date(job.createdAt).toLocaleString() }}</small>
               <small
@@ -1791,7 +2233,7 @@ async function confirmMoveToAssets(): Promise<void> {
           THAY ĐỔI CHƯA LƯU
         </p>
         <h2 id="unsaved-title">
-          Chuyển sang dự án khác?
+          {{ pendingProjectId ? 'Chuyển sang dự án khác?' : 'Quay lại danh sách?' }}
         </h2>
         <p>Các thay đổi chưa lưu ở dự án hiện tại sẽ bị bỏ.</p>
         <div class="modal-actions">
@@ -1853,6 +2295,217 @@ async function confirmMoveToAssets(): Promise<void> {
           </button>
         </div>
       </section>
+    </div>
+
+    <div
+      v-if="autoDialogOpen"
+      class="modal-backdrop"
+      @click.self="autoDialogOpen = false"
+    >
+      <section
+        class="workflow-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auto-title"
+      >
+        <p class="eyebrow">
+          TẠO TỰ ĐỘNG
+        </p>
+        <h2 id="auto-title">
+          Tạo dự án tự động
+        </h2>
+        <p>AI sẽ lên ý tưởng, tìm nguồn và viết kịch bản nháp. Bạn chỉ cần duyệt kịch bản.</p>
+        <form
+          class="form"
+          @submit.prevent="startAutoRun"
+        >
+          <label>Chủ đề (không bắt buộc)
+            <input
+              v-model="autoForm.topic"
+              maxlength="4000"
+              placeholder="Để trống để hệ thống tự đề xuất"
+            >
+          </label>
+          <label>Thời lượng mục tiêu
+            <select v-model.number="autoForm.targetDurationSec">
+              <option :value="60">60 giây</option><option :value="75">75 giây</option><option :value="90">90 giây</option>
+            </select>
+          </label>
+          <div class="modal-actions">
+            <button
+              class="secondary"
+              type="button"
+              @click="autoDialogOpen = false"
+            >
+              Hủy
+            </button>
+            <button :disabled="busy || !canCreate || autoRun !== null">
+              Bắt đầu
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <div
+      v-if="resultProject"
+      class="modal-backdrop"
+      @click.self="resultProjectId = ''"
+    >
+      <section
+        class="workflow-modal result-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="result-title"
+      >
+        <p class="eyebrow">
+          TẠO TỰ ĐỘNG HOÀN TẤT
+        </p>
+        <div class="result-head">
+          <div>
+            <h2 id="result-title">
+              Thông tin ý tưởng (Idea)
+            </h2>
+            <p>Tạo {{ new Date(resultProject.createdAt).toLocaleDateString() }} · Cập nhật lần cuối {{ relativeTime(resultProject.updatedAt) }}</p>
+          </div>
+          <StatusBadge
+            kind="project"
+            :status="resultProject.status"
+          />
+        </div>
+        <dl class="result-grid">
+          <div class="result-full">
+            <dt>Tiêu đề dự án</dt>
+            <dd>{{ resultProject.title }}</dd>
+          </div>
+          <div>
+            <dt>Chủ đề (Topic)</dt>
+            <dd>{{ resultProject.topic }}</dd>
+          </div>
+          <div>
+            <dt>Thời lượng mục tiêu</dt>
+            <dd>{{ resultProject.targetDurationSec }} giây</dd>
+          </div>
+          <div class="result-full">
+            <dt>Ghi chú sản xuất (Notes)</dt>
+            <dd>{{ resultProject.idea || 'Chưa có ghi chú.' }}</dd>
+          </div>
+        </dl>
+        <div class="modal-actions">
+          <button
+            class="secondary"
+            type="button"
+            @click="resultProjectId = ''"
+          >
+            Đóng
+          </button>
+          <button
+            type="button"
+            @click="openResultDetail"
+          >
+            Xem chi tiết
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <div
+      v-if="deleteTarget"
+      class="modal-backdrop"
+      @click.self="deleteTarget = null"
+    >
+      <section
+        class="workflow-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-title"
+      >
+        <p class="eyebrow">
+          XÓA DỰ ÁN
+        </p>
+        <h2 id="delete-title">
+          Xóa dự án này?
+        </h2>
+        <p class="delete-name">
+          “{{ deleteTarget.title }}” sẽ được gắn nhãn Đã xóa và chỉ còn xem được.
+          <template v-if="selectedId === deleteTarget.id && hasUnsavedChanges">
+            Các thay đổi chưa lưu sẽ bị bỏ.
+          </template>
+        </p>
+        <div class="modal-actions">
+          <button
+            class="secondary"
+            type="button"
+            @click="deleteTarget = null"
+          >
+            Hủy
+          </button>
+          <button
+            class="danger"
+            type="button"
+            :disabled="busy"
+            @click="confirmDelete"
+          >
+            Xóa dự án
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <aside
+      v-if="autoRun"
+      class="pipeline-progress-card"
+      aria-live="polite"
+    >
+      <div class="pipeline-progress-head">
+        <div>
+          <span
+            class="pipeline-spinner"
+            aria-hidden="true"
+          />
+          <strong>Đang tạo dự án tự động</strong>
+        </div>
+        <span aria-hidden="true">{{ autoRunElapsed }}</span>
+      </div>
+      <p>{{ autoRunStage }}</p>
+      <p
+        v-if="autoRunProject"
+        class="pipeline-project-name"
+      >
+        {{ autoRunProject.title }}
+      </p>
+      <div
+        class="pipeline-progress-track"
+        aria-hidden="true"
+      >
+        <span />
+      </div>
+    </aside>
+
+    <div
+      class="toast-region"
+      role="region"
+      aria-label="Thông báo"
+    >
+      <article
+        v-for="toast in toasts"
+        :key="toast.id"
+        class="toast-item"
+        :class="toast.type"
+      >
+        <span
+          class="material-symbols-outlined"
+          aria-hidden="true"
+        >{{ toast.type === 'success' ? 'check_circle' : 'error' }}</span>
+        <p>{{ toast.message }}</p>
+        <button
+          type="button"
+          aria-label="Đóng thông báo"
+          @click="dismissToast(toast.id)"
+        >
+          ×
+        </button>
+      </article>
     </div>
 
     <div
@@ -1976,7 +2629,11 @@ async function confirmMoveToAssets(): Promise<void> {
 .claim-filters input { width: 0; }
 .claim-add-toggle { align-self: flex-start; }
 .claim-create-form { padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
-.claim-list { display: grid; gap: 8px; }
+.claim-carousel { display: grid; width: 100%; min-width: 0; gap: 8px; }
+.claim-carousel-card { width: 100%; min-height: 112px; }
+.claim-carousel-controls { display: grid; grid-template-columns: minmax(72px, auto) 1fr minmax(72px, auto); align-items: center; gap: 8px; }
+.claim-carousel-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 72px; }
+.claim-carousel-position { color: #64748b; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; text-align: center; }
 .claim-choice { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; min-height: 0; padding: 12px; color: #0f172a; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; text-align: left; font-weight: 400; }
 .claim-choice:hover:not(:disabled) { color: #0f172a; background: #f8fafc; }
 .claim-choice.active, .claim-choice.active:hover:not(:disabled) { background: rgb(238 242 255 / 40%); border-color: #4f46e5; }
@@ -1991,11 +2648,13 @@ async function confirmMoveToAssets(): Promise<void> {
 .claim-detail-chips { gap: 8px; }
 .mono-chip { padding: 4px 8px; color: #4f46e5; background: #eef2ff; border-radius: 6px; }
 .claim-actions { gap: 8px; }
-.btn-reject, .btn-verify { padding: 8px 12px; border-radius: 8px; font-size: 13px; line-height: 18px; }
+.btn-reject, .btn-verify, .btn-unverify { padding: 8px 12px; border-radius: 8px; font-size: 13px; line-height: 18px; }
 .btn-reject { color: #7f1d1d; background: #fee2e2; }
 .btn-reject:hover:not(:disabled) { color: #fff; background: #b91c1c; }
 .btn-verify, .btn-verify:hover:not(:disabled) { color: #fff; background: #15803d; }
 .btn-verify:hover:not(:disabled) { opacity: .95; }
+.btn-unverify { color: #92400e; background: #ffedd5; }
+.btn-unverify:hover:not(:disabled) { color: #fff; background: #c2410c; }
 .trace-path { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
 .trace-chip { padding: 2px 8px; color: #0f172a; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; font-weight: 500; }
 .trace-chip.trace-claim { color: #3730a3; background: #eef2ff; border-color: transparent; }
@@ -2005,7 +2664,7 @@ async function confirmMoveToAssets(): Promise<void> {
 .detail-field { display: grid; gap: 4px; }
 .field-label { color: #475569; font-size: 12px; line-height: 14px; font-weight: 600; letter-spacing: .2px; }
 .claim-text { margin: 0; overflow-wrap: anywhere; font-size: 16px; line-height: 22px; letter-spacing: -.15px; font-weight: 600; }
-.exact-quote { max-height: none; margin: 0; padding: 12px; overflow: visible; color: #0f172a; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 13px; line-height: 20px; font-style: italic; }
+.exact-quote { max-height: none; margin: 0; padding: 12px; overflow: visible; overflow-wrap: anywhere; white-space: pre-wrap; color: #0f172a; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 13px; line-height: 20px; font-style: italic; }
 .source-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; }
 .source-card-copy { display: grid; gap: 4px; min-width: 0; }
 .source-card-copy strong { font-size: 14px; line-height: 20px; font-weight: 600; }
@@ -2103,8 +2762,6 @@ blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #aab8ef;
 }
 
 .script-target { color: #475569; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
-.ai-script-button { color: #0f172a; }
-.ai-script-button .material-symbols-outlined { color: #4f46e5; }
 
 .idea-panel { width: 100%; max-width: 960px; padding: 24px; }
 .idea-card { display: grid; gap: 16px; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
@@ -2142,18 +2799,25 @@ blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #aab8ef;
 .scene-editor { display: grid; gap: 16px; min-width: 0; padding: 16px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; cursor: pointer; box-shadow: none; }
 .scene-editor.selected { border-color: #4f46e5; box-shadow: 0 1px 2px rgb(15 23 42 / 4%); }
 .scene-editor-head, .scene-collapsed-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.scene-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.scene-title h3, .scene-collapsed-head h3 { overflow: hidden; margin: 0; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
+.scene-editor-head { align-items: flex-start; }
+.scene-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: 1 1 auto; }
+.scene-title h3, .scene-collapsed-head h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; white-space: normal; font-size: 14px; line-height: 20px; }
+.scene-collapsed-head h3 { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.scene-actions { flex: 0 0 auto; }
+.scene-list { width: 100%; min-width: 0; overflow: hidden; }
 .scene-number { flex: 0 0 auto; padding: 2px 8px; color: #3730a3; background: #eef2ff; border-radius: 6px; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; }
 .scene-actions { display: flex; align-items: center; gap: 8px; }
 .scene-duration { color: #475569; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .icon-delete { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; padding: 4px; background: transparent; color: #475569; }
 .icon-delete:hover:not(:disabled) { background: #fee2e2; color: #b91c1c; }
-.scene-fields { display: grid; gap: 12px; }
-.scene-fields label { display: grid; gap: 4px; color: #475569; font-size: 12px; line-height: 14px; font-weight: 600; letter-spacing: .2px; }
-.scene-fields input, .scene-fields textarea, .scene-fields select { background: #f8fafc; border: 1px solid #e2e8f0; font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: 0; }
+.scene-fields { display: grid; width: 100%; min-width: 0; gap: 12px; }
+.scene-fields label { display: grid; width: 100%; min-width: 0; gap: 4px; color: #475569; font-size: 12px; line-height: 14px; font-weight: 600; letter-spacing: .2px; }
+.scene-fields input, .scene-fields textarea, .scene-fields select { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: 0; }
+.scene-fields textarea { min-height: 44px; max-height: 360px; height: auto; resize: vertical; overflow-y: auto; overflow-wrap: anywhere; word-break: break-word; white-space: pre-wrap; }
+.scene-fields select[multiple] { height: 70px; overflow-y: auto; }
 .scene-field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.scene-duration-field { max-width: 180px; }
+.scene-field-row label { min-width: 0; }
+.scene-duration-field { width: 100%; max-width: 180px; }
 .scene-collapsed-head { min-width: 0; }
 .scene-collapsed-head > div:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .scene-collapsed-head .scene-number { color: #475569; background: #f1f5f9; }
@@ -2167,10 +2831,13 @@ blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #aab8ef;
 .context-card-head > span { color: #475569; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .traceability { display: grid; gap: 8px; }
 .traceability-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #475569; font-size: 12px; font-weight: 600; }
-.linked-claim { display: grid; gap: 8px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
-.linked-claim-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #4f46e5; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; }
-.linked-claim p { margin: 0; color: #0f172a; font-size: 12px; line-height: 18px; }
-.scene-evidence { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px solid #e2e8f0; color: #475569; font-size: 12px; line-height: 18px; }
+.linked-claim { display: flex; flex-direction: column; width: 100%; min-width: 0; gap: 8px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
+.linked-claim-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; color: #4f46e5; font-family: "Red Hat Mono", Consolas, monospace; font-size: 12px; }
+.linked-claim p { width: 100%; min-width: 0; margin: 0; color: #0f172a; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.scene-evidence { display: flex; flex-flow: row nowrap; align-items: flex-start; width: 100%; min-width: 0; gap: 10px; margin-top: 4px; padding-top: 8px; border-top: 1px solid #e2e8f0; color: #475569; font-size: 12px; line-height: 18px; }
+.scene-evidence-source { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.scene-evidence-actions { display: flex; flex: 0 1 220px; flex-direction: column; align-items: flex-start; min-width: 0; gap: 6px; }
+.scene-evidence-actions a { width: 100%; color: #4f46e5; overflow-wrap: anywhere; }
 .scene-evidence button { min-height: 0; padding: 0; color: #4f46e5; background: transparent; border: 0; font-size: 12px; }
 .scene-evidence button:hover:not(:disabled) { background: transparent; text-decoration: underline; }
 .approval-checklist ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -2191,7 +2858,10 @@ blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #aab8ef;
 .reader-notice { padding: 8px; color: #475569; background: #f1f5f9; border-radius: 8px; text-align: center; font-size: 12px; line-height: 18px; }
 
 @media (max-width: 1250px) {
-  .script-layout { grid-template-columns: 170px minmax(320px, 1fr) 280px; }
+  .script-layout { grid-template-columns: 170px minmax(0, 1fr) 280px; }
+  .scene-evidence { flex-wrap: wrap; }
+  .scene-evidence-source { flex-basis: 100%; }
+  .scene-evidence-actions { flex-basis: 100%; flex-direction: row; flex-wrap: wrap; align-items: center; }
 }
 @media (max-width: 1100px) {
   .script-layout { grid-template-columns: 170px minmax(0, 1fr); }
@@ -2207,8 +2877,86 @@ blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid #aab8ef;
   .version-history { position: static; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
   .version-history-head { grid-column: 1 / -1; }
   .script-context { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
+  .scene-editor { padding: 12px; }
+  .scene-editor-head { align-items: flex-start; }
+  .scene-title { align-items: flex-start; }
+  .scene-title h3 { white-space: normal; }
   .scene-field-row { grid-template-columns: minmax(0, 1fr); }
   .scene-collapsed-head { align-items: flex-start; }
   .scene-collapsed-meta { max-width: 180px; }
+}
+.toast-region { position: fixed; z-index: 1000; top: 72px; right: 20px; display: grid; gap: 10px; width: min(380px, calc(100vw - 40px)); pointer-events: none; }
+.toast-item { display: grid; grid-template-columns: 24px 1fr 24px; align-items: start; gap: 8px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; box-shadow: 0 14px 32px rgb(15 23 42 / 18%); pointer-events: auto; }
+.toast-item.success { border-left: 4px solid #15803d; }
+.toast-item.error { border-left: 4px solid #dc2626; }
+.toast-item.success > .material-symbols-outlined { color: #15803d; }
+.toast-item.error > .material-symbols-outlined { color: #dc2626; }
+.toast-item p { margin: 1px 0 0; color: #334155; font-size: 13px; line-height: 18px; }
+.toast-item button { width: 24px; height: 24px; min-height: 24px; padding: 0; border: 0; background: transparent; color: #64748b; box-shadow: none; }
+.pipeline-progress-card { position: fixed; z-index: 90; right: 20px; bottom: 20px; width: min(360px, calc(100vw - 40px)); padding: 12px 14px; border: 1px solid #c7d2fe; border-radius: 10px; background: #eef2ff; box-shadow: 0 14px 32px rgb(15 23 42 / 18%); }
+.pipeline-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #3730a3; font-size: 13px; font-variant-numeric: tabular-nums; }
+.pipeline-progress-head > div { display: flex; align-items: center; gap: 8px; }
+.pipeline-progress-card p { margin: 8px 0; color: #4f46e5; font-size: 12px; }
+.pipeline-progress-card p.pipeline-project-name { color: #334155; overflow-wrap: anywhere; }
+.pipeline-progress-track { height: 7px; overflow: hidden; border-radius: 99px; background: #c7d2fe; }
+.pipeline-progress-track span { display: block; width: 40%; height: 100%; border-radius: inherit; background: #4f46e5; animation: indeterminate 1400ms ease-in-out infinite; }
+.pipeline-spinner { flex: 0 0 auto; width: 16px; height: 16px; border: 2px solid #c7d2fe; border-top-color: #4f46e5; border-radius: 50%; animation: spin 800ms linear infinite; }
+.auto-project-tag, .running-project-tag, .deleted-project-tag { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 999px; font-size: 10px; line-height: 14px; white-space: nowrap; }
+.auto-project-tag { color: #3730a3; background: #eef2ff; border: 1px solid #c7d2fe; }
+.running-project-tag { color: #92400e; background: #fef3c7; border: 1px solid #fde68a; }
+.running-project-tag .pipeline-spinner { width: 10px; height: 10px; }
+.deleted-project-tag { color: #991b1b; background: #fee2e2; border: 1px solid #fca5a5; font-weight: 600; }
+.auto-project-tag .material-symbols-outlined, .deleted-project-tag .material-symbols-outlined { font-size: 12px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes indeterminate { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) {
+  .pipeline-spinner { animation-duration: 1600ms; }
+  .pipeline-progress-track span { width: 100%; animation: none; }
+}
+
+.sidebar-title-row, .sidebar-title-actions { flex-wrap: wrap; }
+.sidebar-title-actions { display: flex; gap: 6px; }
+.project-item { position: relative; flex: 0 0 auto; }
+.project-item .project-card { height: 100%; }
+.project-item .project-card strong { padding-right: 30px; }
+.project-card-meta { flex-wrap: wrap; justify-content: flex-start; }
+.project-card-meta small { margin-left: auto; }
+.project-delete { position: absolute; top: 8px; right: 8px; width: 28px; min-height: 28px; height: 28px; padding: 0; color: #64748b; background: transparent; border: 0; border-radius: 6px; }
+.project-delete:hover:not(:disabled) { color: #b91c1c; background: #fee2e2; }
+.project-item.deleted .project-card, .project-item.deleted .project-card:hover:not(:disabled) { border: 1px dashed #f87171; background: #fef2f2; }
+.project-item.deleted .project-card.active { border-style: solid; border-color: #dc2626; }
+.project-item.deleted .project-card strong { color: #7f1d1d; }
+.project-item.deleted .progress-track { background: #fee2e2; }
+.project-item.deleted .progress-fill { background: #f87171; }
+.back-to-list { min-height: 0; gap: 4px; margin-bottom: 10px; padding: 0; color: #4f46e5; background: transparent; border: 0; font-size: 12px; line-height: 18px; }
+.back-to-list:hover:not(:disabled) { color: #3730a3; background: transparent; }
+.delete-project-button { min-height: 0; gap: 4px; padding: 6px 10px; color: #b91c1c; font-size: 12px; }
+
+.page.content-studio.list-mode { grid-template-columns: minmax(0, 1fr); }
+.list-mode .project-sidebar { position: static; width: 100%; max-width: 1200px; height: auto; max-height: none; margin: 0 auto; border: 0; }
+.list-mode .sidebar-head { grid-template-columns: minmax(0, 1fr) minmax(0, 220px); padding: 20px 24px; border: 0; background: transparent; }
+.list-mode .sidebar-title-row { grid-column: 1 / -1; }
+.list-mode .sidebar-title-row h2 { font-size: 22px; line-height: 28px; }
+.list-mode .new-project { padding: 8px 12px; }
+.list-mode .search-field input, .list-mode .sidebar-head select { background: #fff; }
+.list-mode .sidebar-body { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); align-content: start; gap: 12px; padding: 0 24px 24px; overflow: visible; }
+.list-mode .sidebar-body > .empty, .list-mode .sidebar-body > .permission-note, .list-mode .idea-form { grid-column: 1 / -1; }
+.list-mode .idea-form { width: 100%; max-width: 640px; }
+
+.workflow-modal.result-modal { width: min(640px, calc(100vw - 32px)); }
+.result-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
+.result-head > div { min-width: 0; }
+.result-head h2 { margin: 0 0 4px; }
+.result-head p { margin: 0; color: #475569; font-size: 12px; line-height: 18px; }
+.result-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 16px 0 0; }
+.result-grid > div { min-width: 0; }
+.result-full { grid-column: 1 / -1; }
+.result-grid dt { margin-bottom: 4px; color: #475569; font-size: 12px; font-weight: 600; }
+.result-grid dd { margin: 0; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; color: #0f172a; font-size: 13px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.delete-name { overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .result-grid { grid-template-columns: minmax(0, 1fr); }
+  .list-mode .sidebar-head { grid-template-columns: minmax(0, 1fr); padding: 16px 14px; }
+  .list-mode .sidebar-body { padding: 0 14px 120px; }
 }
 </style>

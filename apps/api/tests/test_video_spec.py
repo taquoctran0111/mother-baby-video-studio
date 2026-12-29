@@ -91,6 +91,8 @@ def test_builder_uses_approved_audio_duration_and_offsets_cues() -> None:
     spec = build_video_spec(project, version, scenes, assets, tracks, brand)
     assert spec["output"]["durationMs"] == 60000
     assert spec["scenes"][1]["startMs"] == 30000
+    assert spec["scenes"][0]["content"]["title"] == "Hello"
+    assert spec["scenes"][0]["content"]["title"] != "Title"
     assert spec["subtitles"]["cues"][1]["startMs"] == 30100
     assert spec["theme"]["colors"]["primary"] == "#112233"
     assert spec["assets"][str(assets[0].id)]["path"] == assets[0].storage_key

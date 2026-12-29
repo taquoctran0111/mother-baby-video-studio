@@ -65,7 +65,7 @@ P1 còn các hạng mục audit/contract được ghi bên dưới; P2 project/i
 | 2 | Refresh token | Cookie HttpOnly + Secure + SameSite (cần xử lý CSRF) |
 | 3 | Giấy phép Remotion | Chủ dự án xác nhận không cần license thương mại với quy mô hiện tại; xem lại nếu quy mô/điều khoản thay đổi (R7) |
 | 4 | Voice miền Bắc | Thử nghiệm vài voice ElevenLabs ở P4 rồi chọn |
-| 5 | Research | Crawl allowlist nguồn uy tín (WHO, UNICEF, Bộ Y tế…), **không dùng search API**; `ResearchProvider.search` thành tìm trong allowlist/sitemap/danh sách URL seed |
+| 5 | Research | Crawl allowlist 4 nguồn Việt Nam (Viện Dinh dưỡng, UNICEF Việt Nam, WHO Việt Nam, Bệnh viện Nhi Trung ương), **không dùng search API**; `ResearchProvider.search` thành tìm trong allowlist/sitemap/danh sách URL seed |
 | 6 | Triển khai | Chạy local trên máy cá nhân (docker-compose); không cần TLS/secret manager ở giai đoạn này |
 | 7 | Storage | Local filesystem; giữ `StorageProvider` interface, **không** dựng MinIO/S3 |
 | 8 | Ngôn ngữ UI | Chỉ tiếng Việt (không i18n) |
@@ -93,7 +93,8 @@ Không còn vấn đề chặn P0. Lưu ý theo dõi: chất lượng giọng mi
 - Máy phát triển không có `ffprobe` trong `PATH`, nên chưa thể dùng lệnh ffprobe ngoài Docker để xác nhận codec/kích thước MP4. Remotion đã render MP4 thành công với composition cấu hình 1080×1920 @30fps.
 
 ## Content Studio MVP — giới hạn hiện tại
-- Research crawl URL seed từ WHO/UNICEF/Bộ Y tế, kiểm tra HTTPS/allowlist/public DNS, chặn redirect,
+- Research crawl URL seed từ Viện Dinh dưỡng, UNICEF Việt Nam, WHO Việt Nam và Bệnh viện Nhi Trung ương,
+  kiểm tra HTTPS/allowlist/public DNS, chặn redirect,
   chỉ nhận HTML và giới hạn 1 MB; candidate claim trích nguyên văn và luôn chờ review.
 - Script provider mặc định yêu cầu 6–10 claims đã xác nhận và nội dung đủ 60–90 giây; không gọi
   LLM bên ngoài hay tự tạo medical claim. User chỉnh sửa scene tạo version mới.

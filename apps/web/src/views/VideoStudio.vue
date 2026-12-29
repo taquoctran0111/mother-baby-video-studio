@@ -62,7 +62,8 @@ function clearPreview(): void {
 
 onMounted(async () => {
   try {
-    projects.value = (await listProjects(channelId)).filter((project) => project.status === 'assets')
+    projects.value = (await listProjects(channelId))
+      .filter((project) => !project.deletedAt && project.status === 'assets')
     projectId.value = projects.value[0]?.id ?? ''
   } catch (reason) {
     error.value = errorMessage(reason)

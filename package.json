@@ -9,5 +9,9 @@
     "typecheck": "corepack pnpm --recursive --if-present typecheck",
     "test": "corepack pnpm --recursive --if-present test",
     "render:demo": "corepack pnpm --dir apps/video-engine render:demo"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "jsdom": "^26.1.0"
   }
 }

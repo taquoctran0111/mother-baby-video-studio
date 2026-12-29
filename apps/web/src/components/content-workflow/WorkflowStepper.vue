@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { ProjectStatus } from '../../api/content'
 
-const props = defineProps<{ status: ProjectStatus }>()
+const props = defineProps<{ status: ProjectStatus; creationMode?: 'manual' | 'auto' }>()
 const emit = defineEmits<{ select: [tab: 'idea' | 'sources' | 'claims' | 'script'] }>()
 
 const stages = [
@@ -14,8 +14,24 @@ const stages = [
   { title: 'Assets', tab: 'script' },
 ] as const
 
+const visibleStages = computed(() => props.creationMode === 'auto'
+  ? [
+    { title: 'Tự động tạo', tab: 'script' as const },
+    { title: 'Script Draft', tab: 'script' as const },
+    { title: 'Pending Approval', tab: 'script' as const },
+    { title: 'Approved', tab: 'script' as const },
+  ]
+  : stages)
+
 const currentStage = computed(() => {
   if (props.status === 'archived') return -1
+  if (props.creationMode === 'auto') {
+    if (props.status === 'idea' || props.status === 'research') return 0
+    if (props.status === 'script_draft') return 1
+    if (props.status === 'in_review') return 2
+    if (props.status === 'approved') return 3
+    if (props.status === 'assets') return 3
+  }
   const index: Record<ProjectStatus, number> = {
     idea: 0,
     research: 1,
@@ -28,7 +44,7 @@ const currentStage = computed(() => {
   return index[props.status]
 })
 
-function openStage(tab: typeof stages[number]['tab'], stageIndex: number): void {
+function openStage(tab: 'idea' | 'sources' | 'claims' | 'script', stageIndex: number): void {
   if (stageIndex <= currentStage.value) emit('select', tab)
 }
 </script>
@@ -36,6 +52,7 @@ function openStage(tab: typeof stages[number]['tab'], stageIndex: number): void 
 <template>
   <nav
     class="workflow-stepper"
+    :class="{ 'auto-stepper': creationMode === 'auto' }"
     aria-label="Tiến trình dự án"
   >
     <span
@@ -43,7 +60,7 @@ function openStage(tab: typeof stages[number]['tab'], stageIndex: number): void 
       class="archived-notice"
     >Dự án đã lưu trữ · quy trình chỉ xem</span>
     <button
-      v-for="(stage, index) in stages"
+      v-for="(stage, index) in visibleStages"
       :key="stage.title"
       type="button"
       class="workflow-step"
@@ -64,6 +81,7 @@ function openStage(tab: typeof stages[number]['tab'], stageIndex: number): void 
 
 <style scoped>
 .workflow-stepper { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-bottom: 12px; }
+.workflow-stepper.auto-stepper { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .workflow-step { justify-content: flex-start; gap: 4px; min-height: 0; min-width: 0; padding: 8px; color: #475569; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 12px; font-weight: 600; letter-spacing: .2px; line-height: 14px; }
 .workflow-step:hover:not(:disabled) { color: #475569; background: #f8fafc; }
 .step-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

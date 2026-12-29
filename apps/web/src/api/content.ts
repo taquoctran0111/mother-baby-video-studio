@@ -7,6 +7,7 @@ export interface Project {
   title: string
   topic: string
   idea: string
+  creationMode: 'manual' | 'auto'
   status: ProjectStatus
   targetDurationSec: number
   currentScriptVersionId: string | null
@@ -14,6 +15,7 @@ export interface Project {
   approvedAt: string | null
   createdAt: string
   updatedAt: string
+  deletedAt: string | null
 }
 export interface Source {
   id: string
@@ -25,6 +27,7 @@ export interface Source {
   accessedAt: string
   excerpt: string
   credibility: string
+  metadata: Record<string, unknown>
 }
 export interface ClaimSource {
   id: string
@@ -64,7 +67,7 @@ export interface ScriptVersion {
 export interface AiJob {
   id: string
   projectId: string
-  type: 'research' | 'script'
+  type: 'research' | 'script' | 'pipeline'
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   input: Record<string, unknown>
   output: Record<string, unknown> | null
@@ -91,6 +94,18 @@ export async function updateProject(
 export async function researchProject(channelId: string, projectId: string, urls: string[]): Promise<{ jobId: string }> {
   return (await apiClient.post<{ jobId: string }>(`${base(channelId, projectId)}/research`, { urls })).data
 }
+export async function startAutoPipeline(
+  channelId: string,
+  input: { topic?: string; targetDurationSec: number },
+): Promise<{ jobId: string; status: string; project: Project }> {
+  return (await apiClient.post<{ jobId: string; status: string; project: Project }>(
+    `${base(channelId)}/auto-pipeline`,
+    input,
+  )).data
+}
+export async function deleteProject(channelId: string, projectId: string): Promise<void> {
+  await apiClient.delete(base(channelId, projectId))
+}
 export async function generateScript(channelId: string, projectId: string): Promise<{ jobId: string }> {
   return (await apiClient.post<{ jobId: string }>(`${base(channelId, projectId)}/script:generate`)).data
 }
@@ -112,7 +127,7 @@ export async function createClaim(
   return (await apiClient.post<Claim>(`${base(channelId, projectId)}/claims`, input)).data
 }
 export async function reviewClaim(
-  channelId: string, projectId: string, claimId: string, status: 'supported' | 'unsupported',
+  channelId: string, projectId: string, claimId: string, status: 'supported' | 'unsupported' | 'needs_review',
 ): Promise<Claim> {
   return (await apiClient.patch<Claim>(`${base(channelId, projectId)}/claims/${claimId}`, { status })).data
 }

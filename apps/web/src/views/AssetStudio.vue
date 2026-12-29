@@ -52,7 +52,9 @@ onMounted(async () => {
       listProjects(channelId),
       listResources(channelId, 'voice-profiles'),
     ])
-    projects.value = projectList.filter((item) => item.status === 'approved' || item.status === 'assets')
+    projects.value = projectList.filter(
+      (item) => !item.deletedAt && (item.status === 'approved' || item.status === 'assets'),
+    )
     voices.value = voiceList.filter((voice) =>
       voice.provider === 'elevenlabs'
         && ['vi', 'vi-vn'].includes(voice.language.toLowerCase())

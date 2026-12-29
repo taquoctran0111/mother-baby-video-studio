@@ -43,7 +43,7 @@ class AssetService:
             await self.session.rollback()
             raise Conflict("Asset data conflicts with an existing record or reference") from exc
 
-    async def project(self, project_id: UUID) -> Project:
+    async def project(self, project_id: UUID, write: bool = False) -> Project:
         project = await self.session.scalar(
             select(Project).where(
                 Project.channel_id == self.context.channel_id, Project.id == project_id
@@ -51,10 +51,12 @@ class AssetService:
         )
         if project is None:
             raise ChannelNotFound
+        if write and project.deleted_at is not None:
+            raise Conflict("Deleted projects are read-only")
         return project
 
     async def _approved_scene(self, project_id: UUID, scene_id: UUID) -> tuple[Project, Scene]:
-        project = await self.project(project_id)
+        project = await self.project(project_id, write=True)
         if project.status != "assets" or project.current_script_version_id is None:
             raise Conflict("Move the approved project to the asset stage before generating assets")
         version = await self.session.scalar(
@@ -171,6 +173,7 @@ class AssetService:
 
     async def retry_job(self, project_id: UUID, job_id: UUID) -> AiJob:
         await self.authorize("editor")
+        await self.project(project_id, write=True)
         job = await self.session.scalar(
             select(AiJob)
             .where(
@@ -232,7 +235,7 @@ class AssetService:
         reusable: bool,
     ) -> Asset:
         await self.authorize("editor")
-        project = await self.project(project_id)
+        project = await self.project(project_id, write=True)
         if project.status != "assets":
             raise Conflict("Move the approved project to the asset stage before uploading")
         if not license_note.strip():
@@ -283,6 +286,7 @@ class AssetService:
 
     async def review_asset(self, project_id: UUID, asset_id: UUID, status: str) -> Asset:
         await self.authorize("reviewer")
+        await self.project(project_id, write=True)
         asset = await self.asset(project_id, asset_id)
         asset.status = status
         self.session.add(
@@ -329,6 +333,7 @@ class AssetService:
         self, project_id: UUID, audio_asset_id: UUID, data: SubtitleTrackInput
     ) -> SubtitleTrack:
         await self.authorize("editor")
+        await self.project(project_id, write=True)
         audio = await self.session.scalar(
             select(Asset).where(
                 Asset.channel_id == self.context.channel_id,

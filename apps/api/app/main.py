@@ -60,7 +60,8 @@ async def channel_forbidden(_: Request, __: ChannelForbidden) -> JSONResponse:
 @app.exception_handler(Conflict)
 @app.exception_handler(IntegrityError)
 async def channel_conflict(_: Request, __: Exception) -> JSONResponse:
-    return JSONResponse(status_code=409, content={"detail": "Data conflict"})
+    detail = str(__) if isinstance(__, Conflict) and str(__) else "Data conflict"
+    return JSONResponse(status_code=409, content={"detail": detail})
 
 
 @app.exception_handler(InvalidInput)

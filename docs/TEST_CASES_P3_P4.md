@@ -11,7 +11,8 @@ nhạy cảm.
   xóa dữ liệu hoặc thử quyền trên database production.
 - Unit tests dùng provider mock, không cần API key và không gọi dịch vụ tính phí.
 - P3 live research truy cập URL HTTPS do người dùng cung cấp trên allowlist
-  `who.int`, `unicef.org`, `moh.gov.vn`; cần Internet nhưng không cần AI key.
+  `viendinhduong.vn`, `unicef.org/vietnam`, `who.int/vietnam`,
+  `benhviennhitrunguong.gov.vn`; cần Internet nhưng không cần AI key.
 - P4 live generation gọi OpenAI Images hoặc ElevenLabs và có thể phát sinh phí.
   Không chạy các case đó trước khi người vận hành cấu hình key và đơn giá hiện hành
   trong `.env` riêng **và xác nhận rõ muốn chạy live**. Không gửi key qua chat.
@@ -23,7 +24,7 @@ nhạy cảm.
 | ID | P | Loại | Tiền điều kiện / bước chính | Kết quả mong đợi |
 |---|---|---|---|---|
 | P3-01 | P0 | API/UI + DB | Editor tạo project với title/topic hợp lệ; thử title/topic trống và project thuộc channel khác. | Project mới nằm ở `idea`, đúng channel; dữ liệu trống bị từ chối; channel khác không đọc hoặc sửa được project. |
-| P3-02 | P0 | Unit | Kiểm tra URL HTTPS của WHO/UNICEF/Bộ Y tế; thử HTTP, domain ngoài allowlist, credentials trong URL, query/fragment, DNS private hoặc hostname không resolve. | Chỉ URL allowlist, HTTPS, DNS public được nhận; các trường hợp còn lại bị từ chối trước khi fetch. |
+| P3-02 | P0 | Unit | Kiểm tra URL HTTPS của 4 nguồn Việt Nam; thử HTTP, domain ngoài allowlist, credentials trong URL, query/fragment, DNS private hoặc hostname không resolve. | Chỉ URL allowlist, HTTPS, DNS public được nhận; các trường hợp còn lại bị từ chối trước khi fetch. |
 | P3-03 | P0 | Worker/API, mock hoặc live | Tạo research job với seed URL hợp lệ; lấy job, sources và claims sau khi job kết thúc. | Job lưu trạng thái; source có excerpt; claim được trích nguyên văn và bắt đầu ở `needs_review`, không tự được hỗ trợ. |
 | P3-04 | P0 | API + DB | Reviewer xác nhận claim có quote khớp chính xác excerpt trusted; thử claim thiếu source hoặc quote không khớp. | Claim hợp lệ thành `supported`; claim không có bằng chứng trusted/quote nguyên văn bị từ chối; editor không thể review. |
 | P3-05 | P0 | Unit/worker | Sinh script với 6–10 claims supported, có source trusted và đủ độ dài; thử thiếu claim, claim không supported hoặc thời lượng ngoài giới hạn. | Script chỉ dùng claims đã duyệt, mỗi scene giữ tham chiếu claim; từ chối thiếu 6–10 claim hoặc không đạt 60–90 giây. Không gọi LLM ngoài. |

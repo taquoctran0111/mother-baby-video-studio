@@ -59,6 +59,7 @@ cấu hình trước khi đăng nhập. Chỉ có bootstrap CLI, không có API 
 | CRUD | /channels/{c}/categories |
 | GET/POST | /channels/{c}/projects |
 | GET/PATCH/DELETE | /channels/{c}/projects/{p} |
+| POST | /channels/{c}/projects/auto-pipeline `{ topic?, targetDurationSec }` · 202 job |
 | POST | /channels/{c}/projects/{p}/transitions `{ to, reason }` |
 | GET | /channels/{c}/projects/{p}/history |
 | GET/POST | /channels/{c}/projects/{p}/script-versions |
@@ -70,8 +71,12 @@ cấu hình trước khi đăng nhập. Chỉ có bootstrap CLI, không có API 
 | GET/POST | /channels/{c}/projects/{p}/claims |
 | PATCH | /channels/{c}/projects/{p}/claims/{claimId} |
 
-The Content Studio MVP crawls user-seeded HTTPS URLs only from `who.int`, `unicef.org`,
-and `moh.gov.vn`, without redirects; it rejects non-public DNS results, non-HTML responses,
+`DELETE /channels/{c}/projects/{p}` is a soft delete: it sets `deletedAt`, keeps the project in the
+list, and makes it read-only. It returns 409 while an AI or render job is active.
+
+The Content Studio MVP crawls user-seeded HTTPS URLs only from `viendinhduong.vn`,
+`unicef.org/vietnam`, `who.int/vietnam`, and `benhviennhitrunguong.gov.vn`, without
+redirects; it rejects non-public DNS results, non-HTML responses,
 and content above 1 MB. Source-derived claim candidates start in `needs_review`. The initial
 script provider uses only reviewer-confirmed claims, requires 6–10 scenes and estimated
 60–90 seconds, and does not call an external LLM. Script edits append immutable versions.

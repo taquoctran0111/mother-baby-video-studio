@@ -26,8 +26,13 @@ Mỗi agent là **service độc lập** (`app/modules/<x>/agents`), chạy qua 
 | Quality Control | script/asset/spec | báo cáo QC (pass/warn/fail) | rule-based + TextProvider |
 
 ### Content Studio MVP
+- Tác vụ `pipeline` có thể tạo toàn bộ dự án trong một nút: tạo ý tưởng bằng OpenAI
+  (hoặc fallback nội bộ khi chưa cấu hình OpenAI), crawl nguồn allowlist
+  Viện Dinh dưỡng/UNICEF Việt Nam/WHO Việt Nam/Bệnh viện Nhi Trung ương,
+  trích claim nguyên văn, rồi tạo script draft. Claim chưa xác nhận không được dùng để
+  phê duyệt; Reviewer xác nhận từng claim trong màn hình Script & Approval.
 - `ResearchProvider` là interface; adapter hiện tại crawl URL người dùng cung cấp thuộc
-  allowlist WHO/UNICEF/Bộ Y tế, không theo redirect. Candidate claims được trích nguyên văn
+  allowlist 4 nguồn Việt Nam đã nêu, không theo redirect. Candidate claims được trích nguyên văn
   từ câu trên trang đã fetch và luôn ở trạng thái `needs_review`.
 - Reviewer chỉ có thể xác nhận claim khi quote khớp nguyên văn excerpt của nguồn trusted.
 - `ScriptProvider` là interface; MVP dùng `GroundedScriptProvider`, không gọi LLM bên ngoài.
@@ -38,7 +43,7 @@ Mỗi agent là **service độc lập** (`app/modules/<x>/agents`), chạy qua 
   chỉ áp dụng version hiện tại và kiểm tra evidence trước khi chuyển sang assets.
 
 ## 3. Guardrails nội dung sức khỏe (bắt buộc)
-1. **Nguồn ưu tiên**: WHO, UNICEF, Bộ Y tế VN, bệnh viện uy tín, hiệp hội chuyên ngành, nghiên cứu khoa học. Cấu hình allowlist/độ tin cậy theo domain (`source_type`, `credibility`); nguồn ngoài allowlist → `review`, không tự dùng.
+1. **Nguồn ưu tiên**: Viện Dinh dưỡng, UNICEF Việt Nam, WHO Việt Nam và Bệnh viện Nhi Trung ương. Cấu hình allowlist/độ tin cậy theo domain (`source_type`, `credibility`); nguồn ngoài allowlist → `review`, không tự dùng.
 2. **Truy xuất**: mỗi claim y tế có ≥1 `claim_sources`; claim không có nguồn → `unsupported`, chặn duyệt script.
 3. **Không bịa nguồn**: URL phải fetch được (HTTP 200, qua SSRF guard); tiêu đề/đơn vị/ngày lấy từ trang thật; model chỉ được trích từ văn bản đã fetch (prompt: "chỉ dùng nội dung được cung cấp").
 4. **Cấm**: chẩn đoán, kê đơn/liều thuốc cá nhân hóa, hứa chữa khỏi, gây hoang mang, quảng cáo sai lệch, so sánh sản phẩm có lợi ích thương mại không công bố.

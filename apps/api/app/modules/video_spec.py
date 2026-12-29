@@ -143,7 +143,7 @@ def build_video_spec(
                 "kind": "outro" if is_last else "hook" if index == 0 else "information",
                 "narrationText": scene.narration_text,
                 "narration": {"assetRef": str(voice.id), "volume": 1},
-                "content": {"title": scene.on_screen_text or scene.narration_text},
+                "content": {"title": scene.narration_text},
                 "visuals": [
                     {
                         "type": "image",
